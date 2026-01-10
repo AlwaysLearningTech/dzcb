@@ -54,6 +54,8 @@ TX_FREQ = "TX Freq"
 CTCSS_DECODE = "CTCSS Decode"
 CTCSS_ENCODE = "CTCSS Encode"
 TX_PROHIBIT = "TX Prohibit"
+LATITUDE = "Latitude"
+LONGITUDE = "Longitude"
 ANALOG_CSV_FIELDS = [
     ZONE,
     CHANNEL_NAME,
@@ -64,6 +66,8 @@ ANALOG_CSV_FIELDS = [
     CTCSS_DECODE,
     CTCSS_ENCODE,
     TX_PROHIBIT,
+    LATITUDE,
+    LONGITUDE,
 ]
 
 
