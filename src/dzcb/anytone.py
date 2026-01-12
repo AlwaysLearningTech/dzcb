@@ -3,9 +3,9 @@ Write series of CSV files acceptable for import into Anytone CPS tool
 
 Supported CPS versions
 
-    578: 1.21
+    578: 1.11, 1.21
     868: 1.39
-    878: 4.00
+    878: 1.21, 4.00
     890: 1.03
 
 """
@@ -99,8 +99,96 @@ class TXPermit(enum.Enum):
 # 578/868/878/890 Common Talkgroups.CSV format
 talkgroup_fields = ("No.", "Radio ID", "Name", "Call Type", "Call Alert")
 talkgroup_filename = "TalkGroups.CSV"
+talkgroup_filename_578_1_11 = "ContactTalkGroups.CSV"
 talkgroup_filename_578_1_21 = "ContactTalkGroups.CSV"
 talkgroup_filename_890_1_03 = "DMRTalkGroups.CSV"
+
+channel_fields_578_1_11 = {
+    "No.": None,
+    "Channel Name": None,
+    "Receive Frequency": None,
+    "Transmit Frequency": None,
+    "Channel Type": None,
+    "Transmit Power": "High",
+    "Band Width": "25K",
+    "CTCSS/DCS Decode": OFF,
+    "CTCSS/DCS Encode": OFF,
+    "Contact": "",
+    "Contact Call Type": "Group Call",
+    "Contact TG/DMR ID": "0",
+    "Radio ID": "",
+    "Busy Lock/TX Permit": "Always",
+    "Squelch Mode": "Carrier",
+    "Optional Signal": OFF,
+    "DTMF ID": "1",
+    "2Tone ID": "1",
+    "5Tone ID": "1",
+    "PTT ID": OFF,
+    "Color Code": "1",
+    "Slot": "1",
+    "Scan List": NONE,
+    "Receive Group List": NONE,
+    "PTT Prohibit": OFF,
+    "Reverse": OFF,
+    "TDMA": OFF,
+    "TDMA Adaptive": OFF,
+    "AES Digital Encryption": "Normal Encryption",
+    "Digital Encryption": OFF,
+    "Call Confirmation": OFF,
+    "Talk Around(Simplex)": OFF,
+    "Work Alone": OFF,
+    "Custom CTCSS": "251.1",
+    "2TONE Decode": "0",
+    "Ranging": OFF,
+    "Simplex": OFF,
+    "Digi APRS RX": OFF,
+    "Analog APRS PTT Mode": OFF,
+    "Digital APRS PTT Mode": OFF,
+    "APRS Report Type": OFF,
+    "Digital APRS Report Channel": "1",
+    "Correct Frequency[Hz]": "0",
+    "SMS Confirmation": OFF,
+    "Exclude Channel From Roaming": "0",
+    "DMR MODE": "0",
+    "DataACK Disable": "0",
+    "R5toneBot": "0",
+    "R5ToneEot": "0",
+}
+
+zone_fields_578_1_11 = {
+    "No.": None,
+    "Zone Name": None,
+    "Zone Channel Member": None,
+    "Zone Channel Member RX Frequency": None,
+    "Zone Channel Member TX Frequency": None,
+    "A Channel": None,
+    "A Channel RX Frequency": None,
+    "A Channel TX Frequency": None,
+    "B Channel": None,
+    "B Channel RX Frequency": None,
+    "B Channel TX Frequency": None,
+}
+
+scanlist_fields_578_1_11 = {
+    "No.": None,
+    "Scan List Name": None,
+    "Scan Channel Member": None,
+    "Scan Channel Member RX Frequency": None,
+    "Scan Channel Member TX Frequency": None,
+    "Scan Mode": OFF,
+    "Priority Channel Select": "Priority Channel Select1",
+    "Priority Channel 1": "Current Channel",
+    "Priority Channel 1 RX Frequency": "",
+    "Priority Channel 1 TX Frequency": "",
+    "Priority Channel 2": OFF,
+    "Priority Channel 2 RX Frequency": "",
+    "Priority Channel 2 TX Frequency": "",
+    "Revert Channel": "Selected",
+    "Look Back Time A[s]": "2.0",
+    "Look Back Time B[s]": "3.0",
+    "Dropout Delay Time[s]": "3.1",
+    "Dwell Time[s]": "3.1",
+}
 
 channel_fields_578_1_21 = {
     "No.": None,
@@ -192,6 +280,57 @@ channel_fields_868_1_39 = {
     "Through Mode": OFF,
     "APRS Report": OFF,
     "APRS Report Channel": "1",
+}
+channel_fields_878_1_21 = {
+    "No.": None,
+    "Channel Name": None,
+    "Receive Frequency": None,
+    "Transmit Frequency": None,
+    "Channel Type": None,
+    "Transmit Power": "High",
+    "Band Width": "25K",
+    "CTCSS/DCS Decode": OFF,
+    "CTCSS/DCS Encode": OFF,
+    "Contact": "",
+    "Contact Call Type": "Group Call",
+    "Contact TG/DMR ID": "0",
+    "Radio ID": "",
+    "Busy Lock/TX Permit": "Always",
+    "Squelch Mode": "Carrier",
+    "Optional Signal": OFF,
+    "DTMF ID": "1",
+    "2Tone ID": "1",
+    "5Tone ID": "1",
+    "PTT ID": OFF,
+    "Color Code": "1",
+    "Slot": "1",
+    "Scan List": NONE,
+    "Receive Group List": NONE,
+    "PTT Prohibit": OFF,
+    "Reverse": OFF,
+    "Simplex TDMA": OFF,
+    "Slot Suit": OFF,
+    "AES Digital Encryption": "Normal Encryption",
+    "Digital Encryption": OFF,
+    "Call Confirmation": OFF,
+    "Talk Around(Simplex)": OFF,
+    "Work Alone": OFF,
+    "Custom CTCSS": "251.1",
+    "2TONE Decode": "0",
+    "Ranging": OFF,
+    "Through Mode": OFF,
+    "Digi APRS RX": OFF,
+    "Analog APRS PTT Mode": OFF,
+    "Digital APRS PTT Mode": OFF,
+    "APRS Report Type": OFF,
+    "Digital APRS Report Channel": "1",
+    "Correct Frequency[Hz]": "0",
+    "SMS Confirmation": OFF,
+    "Exclude Channel From Roaming": "0",
+    "DMR MODE": "0",
+    "DataACK Disable": "0",
+    "R5toneBot": "0",
+    "R5ToneEot": "0",
 }
 channel_fields_878_4_00 = {
     "No.": None,
@@ -393,6 +532,23 @@ zone_fields_868_1_39 = {
 zone_filename = "Zone.CSV"
 
 SUPPORTED_RADIOS = {
+    "578_1_11": dict(
+        version="1.11",
+        expand_members=True,
+        frequency_range=(COMMERCIAL_VHF, AMATEUR_220, COMMERCIAL_UHF),
+        channel=channel_fields_578_1_11,
+        channel_filename=channel_filename,
+        scanlist=scanlist_fields_578_1_11,
+        scanlist_filename=scanlist_filename,
+        zone=zone_fields_578_1_11,
+        zone_filename=zone_filename,
+        talkgroup=talkgroup_fields,
+        talkgroup_filename=talkgroup_filename_578_1_11,
+        replace_field_names={
+            "Through Mode": "Simplex",
+        },
+        remove_fields=[],
+    ),
     "578_1_21": dict(
         version="1.21",
         expand_members=True,
@@ -427,6 +583,21 @@ SUPPORTED_RADIOS = {
             "Scan List": "CH Scan List",
         },
         remove_fields=["Contact TG/DMR ID", "DMR MODE"],
+    ),
+    "878_1_21": dict(
+        version="1.21",
+        expand_members=True,
+        frequency_range=(COMMERCIAL_VHF, COMMERCIAL_UHF),
+        channel=channel_fields_878_1_21,
+        channel_filename=channel_filename,
+        scanlist=scanlist_fields_578_1_11,
+        scanlist_filename=scanlist_filename,
+        zone=zone_fields_578_1_11,
+        zone_filename=zone_filename,
+        talkgroup=talkgroup_fields,
+        talkgroup_filename=talkgroup_filename,
+        replace_field_names={},
+        remove_fields=[],
     ),
     "878_4_00": dict(
         version="4.00",
