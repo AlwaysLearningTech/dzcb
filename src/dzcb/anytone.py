@@ -100,19 +100,6 @@ class TXPermit(enum.Enum):
 talkgroup_fields = ("No.", "Radio ID", "Name", "Call Type", "Call Alert")
 talkgroup_filename = "TalkGroups.CSV"
 talkgroup_filename_578_1_21 = "ContactTalkGroups.CSV"
-
-talkgroup_fields_890_1_03 = {
-    "No.": None,
-    "Radio ID": None,
-    "Callsign": None,
-    "Name": None,
-    "City": None,
-    "State": None,
-    "Country": None,
-    "Remarks": None,
-    "Call Type": None,
-    "Call Alert": None,
-}
 talkgroup_filename_890_1_03 = "DMRTalkGroups.CSV"
 
 channel_fields_578_1_21 = {
