@@ -746,6 +746,56 @@ def ScanList_to_dict(index, scanlist, expand_members):
     return d
 
 
+def get_radioid_user_lookup(user_type="dmr"):
+    """
+    Fetch user data from radioid.net and create lookup dictionary.
+    
+    Args:
+        user_type: "dmr" (users.csv) or "nxdn" (nxdn.csv)
+    
+    Returns:
+        dict: {radio_id: {callsign, city, state, country}}
+    """
+    import csv
+    import io
+    try:
+        import requests
+    except ImportError:
+        logger.warning("requests module not available, skipping radioid.net lookup")
+        return {}
+    
+    try:
+        if user_type.lower() == "nxdn":
+            url = "https://www.radioid.net/static/nxdn.csv"
+        else:
+            url = "https://www.radioid.net/static/user.csv"
+        
+        response = requests.get(url, timeout=30)
+        response.raise_for_status()
+        
+        reader = csv.DictReader(io.StringIO(response.text))
+        lookup = {}
+        
+        for row in reader:
+            rid = row.get("RADIO_ID", "").strip()
+            if not rid:
+                continue
+            
+            lookup[int(rid)] = {
+                "callsign": row.get("CALLSIGN", "").strip(),
+                "city": row.get("CITY", "").strip(),
+                "state": row.get("STATE", "").strip(),
+                "country": row.get("COUNTRY", "").strip(),
+            }
+        
+        logger.info("Loaded %d %s users from radioid.net", len(lookup), user_type.upper())
+        return lookup
+        
+    except Exception as e:
+        logger.warning("Failed to fetch radioid.net %s data: %s", user_type, e)
+        return {}
+
+
 def Talkgroup_to_dict(index, talkgroup):
     """
     Convert a talkgroup to CSV dict row.
