@@ -313,7 +313,7 @@ channel_fields_878_1_21 = {
     "2Tone ID": "1",
     "5Tone ID": "1",
     "PTT ID": OFF,
-    "Color Code": "1",
+    "RX Color Code": "1",
     "Slot": "1",
     "Scan List": NONE,
     "Receive Group List": NONE,
@@ -342,6 +342,7 @@ channel_fields_878_1_21 = {
     "DataACK Disable": "0",
     "R5toneBot": "0",
     "R5ToneEot": "0",
+    "TxCC": "1",
 }
 channel_fields_878_4_00 = {
     "No.": None,
@@ -399,6 +400,7 @@ channel_fields_878_4_00 = {
     "AnaAprsTxPath": "0",
     "ARC4": OFF,
     "ex_emg_kind": "0",
+    "TxCC": "1",
     "TxCC": "1",
 }
 
@@ -873,7 +875,9 @@ def Codeplug_to_anytone_csv(cp, output_dir, models=None):
             for ix, channel in enumerate(mcp.channels):
                 d = model["channel"].copy()
                 d.update(Channel_to_dict(ix, channel, mcp))
-                csvw.writerow(replace_field_names(remove_fields(d, model), model))
+                # Only write fields that are in the CSV writer's fieldnames
+                d_filtered = {k: d[k] for k in tuple(model["channel"].keys()) if k in d}
+                csvw.writerow(replace_field_names(remove_fields(d_filtered, model), model))
         
         with (radio_dir / model["zone_filename"]).open("w", newline="") as f:
             csvw = csv.DictWriter(f, tuple(model["zone"].keys()))
