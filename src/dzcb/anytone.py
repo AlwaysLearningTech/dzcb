@@ -98,8 +98,6 @@ class TXPermit(enum.Enum):
 
 # 578/868/878/890 Common Talkgroups.CSV format
 talkgroup_fields = ("No.", "Radio ID", "Name", "Call Type", "Call Alert")
-# Digital contact list fields (same as talkgroup fields)
-digital_contact_fields = talkgroup_fields
 
 talkgroup_filename = "TalkGroups.CSV"
 talkgroup_filename_578_1_11 = "ContactTalkGroups.CSV"
@@ -751,58 +749,6 @@ def ScanList_to_dict(index, scanlist, expand_members):
     return d
 
 
-def get_radioid_user_lookup(user_type="dmr"):
-    """
-    Fetch user data from radioid.net and create lookup dictionary.
-    
-    Args:
-        user_type: "dmr" (users.csv) or "nxdn" (nxdn.csv)
-    
-    Returns:
-        dict: {radio_id: {callsign, city, state, country}}
-    """
-    import csv
-    import io
-    try:
-        import requests
-    except ImportError:
-        logger.warning("requests module not available, skipping radioid.net lookup")
-        return {}
-    
-    try:
-        if user_type.lower() == "nxdn":
-            url = "https://www.radioid.net/static/nxdn.csv"
-        else:
-            url = "https://www.radioid.net/static/user.csv"
-        
-        response = requests.get(url, timeout=30)
-        response.raise_for_status()
-        
-        reader = csv.DictReader(io.StringIO(response.text))
-        lookup = {}
-        
-        for row in reader:
-            rid = row.get("RADIO_ID", "").strip()
-            if not rid:
-                continue
-            
-            lookup[int(rid)] = {
-                "callsign": row.get("CALLSIGN", "").strip(),
-                "city": row.get("CITY", "").strip(),
-                "state": row.get("STATE", "").strip(),
-                "country": row.get("COUNTRY", "").strip(),
-            }
-        
-        logger.info("Loaded %d %s users from radioid.net", len(lookup), user_type.upper())
-        return lookup
-        
-    except Exception as e:
-        logger.warning("Failed to fetch radioid.net %s data: %s", user_type, e)
-        return {}
-
-
-
-
 def Talkgroup_to_dict(index, talkgroup):
     """
     Convert a talkgroup to CSV dict row.
@@ -868,24 +814,4 @@ def Codeplug_to_anytone_csv(cp, output_dir, models=None):
                 d.update(ScanList_to_dict(ix, sl, model["expand_members"]))
                 csvw.writerow(d)
         
-        # Write digital contact list (same format as extended talkgroup fields)
-        # Only for radios that support it (not 868_1_39)
-        if use_extended and hasattr(model, "get") and model.get("digital_contact_filename"):
-            dc_filename = model.get("digital_contact_filename", digital_contact_filename)
-            with (radio_dir / dc_filename).open("w", newline="") as f:
-                csvw = csv.DictWriter(f, digital_contact_fields)
-                csvw.writeheader()
-                for ix, user in enumerate(user_lookup_dmr.values()):
-                    csvw.writerow({
-                        "No.": str(ix + 1),
-                        "Radio ID": str(next((rid for rid, u in user_lookup_dmr.items() if u == user), "")),
-                        "Callsign": user.get("callsign", ""),
-                        "Name": user.get("callsign", ""),
-                        "City": user.get("city", ""),
-                        "State": user.get("state", ""),
-                        "Country": user.get("country", ""),
-                        "Remarks": "",
-                        "Call Type": "Private Call",
-                        "Call Alert": "None",
-                    })
         logger.info("Wrote Anytone %s CSV files to '%s'", model_id, radio_dir)
