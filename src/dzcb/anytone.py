@@ -104,9 +104,6 @@ talkgroup_filename_578_1_11 = "ContactTalkGroups.CSV"
 talkgroup_filename_578_1_21 = "ContactTalkGroups.CSV"
 talkgroup_filename_890_1_03 = "DMRTalkGroups.CSV"
 
-digital_contact_filename = "DigitalContactList.CSV"
-digital_contact_filename_890_1_03 = "DMRDigitalContactList.CSV"
-
 channel_fields_578_1_11 = {
     "No.": None,
     "Channel Name": None,
