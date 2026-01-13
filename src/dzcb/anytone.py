@@ -530,7 +530,7 @@ zone_fields_578_1_21 = {
     "A Channel": None,
     "A Channel RX Frequency": None,
     "A Channel TX Frequency": None,
-    "": None,
+    "B Channel": None,
     "B Channel RX Frequency": None,
     "B Channel TX Frequency": None,
     "Zone Hide": 0,
