@@ -98,13 +98,8 @@ class TXPermit(enum.Enum):
 
 # 578/868/878/890 Common Talkgroups.CSV format
 talkgroup_fields = ("No.", "Radio ID", "Name", "Call Type", "Call Alert")
-# Extended fields available on 578_1_11, 578_1_21, 878_1_21, 878_4_00, 890_1_03 (not 868_1_39)
-talkgroup_fields_extended = (
-    "No.", "Radio ID", "Callsign", "Name", "City", "State", "Country", "Remarks",
-    "Call Type", "Call Alert"
-)
-# Digital contact list fields (same as extended talkgroup fields)
-digital_contact_fields = talkgroup_fields_extended
+# Digital contact list fields (same as talkgroup fields)
+digital_contact_fields = talkgroup_fields
 
 talkgroup_filename = "TalkGroups.CSV"
 talkgroup_filename_578_1_11 = "ContactTalkGroups.CSV"
@@ -806,131 +801,31 @@ def get_radioid_user_lookup(user_type="dmr"):
         return {}
 
 
-def get_brandmeister_talkgroup_lookup():
-    """
-    Fetch talkgroup data from Brandmeister and create lookup dictionary.
-    
-    Returns:
-        dict: {talkgroup_id: {name, country, city, state, remarks}}
-    """
-    import csv
-    import io
-    try:
-        import requests
-    except ImportError:
-        logger.warning("requests module not available, skipping Brandmeister lookup")
-        return {}
-    
-    try:
-        # Try multiple possible endpoints for BM talkgroup export
-        urls = [
-            "https://brandmeister.network/api/v1.0/talkgroup/",
-            "https://brandmeister.network/static/talkgroups.csv",
-            "https://www.brandmeister.network/static/talkgroups.csv",
-        ]
-        
-        response = None
-        for url in urls:
-            try:
-                response = requests.get(url, timeout=30)
-                if response.status_code == 200:
-                    break
-            except:
-                continue
-        
-        if not response or response.status_code != 200:
-            logger.warning("Brandmeister talkgroup endpoint not available")
-            return {}
-        
-        lookup = {}
-        
-        # Try parsing as CSV first
-        try:
-            reader = csv.DictReader(io.StringIO(response.text))
-            for row in reader:
-                tgid = row.get("ID", row.get("TALKGROUP_ID", "")).strip()
-                if not tgid or not tgid.isdigit():
-                    continue
-                
-                lookup[int(tgid)] = {
-                    "name": row.get("NAME", row.get("Talkgroup", "")).strip(),
-                    "country": row.get("COUNTRY", row.get("Country", "")).strip(),
-                    "city": row.get("CITY", row.get("City", "")).strip(),
-                    "state": row.get("STATE", row.get("State", "")).strip(),
-                    "remarks": row.get("REMARKS", row.get("Remarks", "")).strip(),
-                }
-        except:
-            logger.warning("Failed to parse Brandmeister CSV response")
-            return {}
-        
-        logger.info("Loaded %d talkgroups from Brandmeister", len(lookup))
-        return lookup
-        
-    except Exception as e:
-        logger.warning("Failed to fetch Brandmeister talkgroup data: %s", e)
-        return {}
 
 
-def Talkgroup_to_dict(index, talkgroup, user_lookup=None, talkgroup_lookup=None):
+def Talkgroup_to_dict(index, talkgroup):
     """
-    Convert a talkgroup to CSV dict row with optional extended fields.
+    Convert a talkgroup to CSV dict row.
     
     Args:
         index: Row number (for "No." field)
         talkgroup: Talkgroup object with dmrid, name, kind, timeslot
-        user_lookup: Optional dict {radio_id: {callsign, city, state, country}}
-        talkgroup_lookup: Optional dict {talkgroup_id: {city, state, country, remarks}}
     
     Returns:
         dict: CSV row data
     """
-    d = {
+    return {
         "No.": str(index + 1),
         "Radio ID": str(talkgroup.dmrid),
         "Name": talkgroup.name,
         "Call Type": str(talkgroup.kind) + " Call",
         "Call Alert": NONE,
     }
-    
-    # Add extended fields if lookup available
-    if user_lookup or talkgroup_lookup:
-        d.update({
-            "Callsign": "",
-            "City": "",
-            "State": "",
-            "Country": "",
-            "Remarks": "",
-        })
-        
-        # Try talkgroup lookup first (authoritative source for TG location)
-        if talkgroup_lookup:
-            tgid = int(talkgroup.dmrid)
-            tg_info = talkgroup_lookup.get(tgid, {})
-            d.update({
-                "City": tg_info.get("city", ""),
-                "State": tg_info.get("state", ""),
-                "Country": tg_info.get("country", ""),
-                "Remarks": tg_info.get("remarks", ""),
-            })
-        
-        # Use user lookup as fallback (for user callsigns if available)
-        if user_lookup:
-            rid = int(talkgroup.dmrid)
-            user_info = user_lookup.get(rid, {})
-            d["Callsign"] = user_info.get("callsign", "")
-    
-    return d
 
 
 def Codeplug_to_anytone_csv(cp, output_dir, models=None):
     if models is None:
         models = tuple(DEFAULT_SUPPORTED_RADIOS)
-    
-    # Fetch radioid.net user data (for extended talkgroup fields)
-    user_lookup_dmr = get_radioid_user_lookup("dmr")
-    
-    # Fetch Brandmeister talkgroup data (for talkgroup location/remarks)
-    talkgroup_lookup = get_brandmeister_talkgroup_lookup()
     
     for model_id in models:
         radio_dir = Path(output_dir) / model_id
@@ -939,23 +834,15 @@ def Codeplug_to_anytone_csv(cp, output_dir, models=None):
         # filter down to supported frequency ranges
         mcp = cp.filter(ranges=model["frequency_range"])
         
-        # Use extended talkgroup fields for models that support them (not 868_1_39)
-        use_extended = model_id != "868_1_39"
-        tg_fields = talkgroup_fields_extended if use_extended else talkgroup_fields
-        
         with (radio_dir / model["talkgroup_filename"]).open("w", newline="") as f:
-            csvw = csv.DictWriter(f, tg_fields)
+            csvw = csv.DictWriter(f, talkgroup_fields)
             csvw.writeheader()
             for ix, tg in enumerate(
                 uniquify_contacts(mcp.contacts, ignore_timeslot=True)
             ):
-                tg_dict = Talkgroup_to_dict(
-                    ix, tg,
-                    user_lookup=user_lookup_dmr if use_extended else None,
-                    talkgroup_lookup=talkgroup_lookup if use_extended else None
-                )
+                tg_dict = Talkgroup_to_dict(ix, tg)
                 # Only write fields that are in the CSV writer's fieldnames
-                csvw.writerow({k: tg_dict.get(k, "") for k in tg_fields})
+                csvw.writerow({k: tg_dict.get(k, "") for k in talkgroup_fields})
         
         with (radio_dir / model["channel_filename"]).open("w", newline="") as f:
             csvw = csv.DictWriter(f, tuple(model["channel"].keys()))
