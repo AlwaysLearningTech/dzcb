@@ -6,7 +6,10 @@ Supported CPS versions
     578: 1.11, 1.21
     868: 1.39
     878: 1.21, 4.00
-    890: 1.03
+    890: 1.05 (alias 890_1_03)
+
+Field lists and default values for 578 1.21, 878 4.00 and 890 1.05 are taken
+from files exported by those CPS versions.
 
 """
 import csv
@@ -96,13 +99,35 @@ class TXPermit(enum.Enum):
         return cls.ALWAYS.value
 
 
-# 578/868/878/890 Common Talkgroups.CSV format
+# 578/868/878 Common Talkgroups.CSV format
 talkgroup_fields = ("No.", "Radio ID", "Name", "Call Type", "Call Alert")
-
 talkgroup_filename = "TalkGroups.CSV"
 talkgroup_filename_578_1_11 = "ContactTalkGroups.CSV"
-talkgroup_filename_578_1_21 = "ContactTalkGroups.CSV"
-talkgroup_filename_890_1_03 = "DMRTalkGroups.CSV"
+
+# Newer CPS versions carry location / remarks columns for each talkgroup
+talkgroup_fields_578_1_21 = (
+    "No.",
+    "Radio ID",
+    "Name",
+    "City",
+    "State",
+    "Remarks",
+    "Call Type",
+    "Call Alert",
+)
+talkgroup_fields_878_4_00 = (
+    "No.",
+    "Radio ID",
+    "Callsign",
+    "Name",
+    "City",
+    "State",
+    "Country",
+    "Remarks",
+    "Call Type",
+    "Call Alert",
+)
+talkgroup_filename_890 = "DMRTalkGroups.CSV"
 
 channel_fields_578_1_11 = {
     "No.": None,
@@ -143,93 +168,6 @@ channel_fields_578_1_11 = {
     "Ranging": OFF,
     "Simplex": OFF,
     "Digi APRS RX": OFF,
-    "Analog APRS PTT Mode": OFF,
-    "Digital APRS PTT Mode": OFF,
-    "APRS Report Type": OFF,
-    "Digital APRS Report Channel": "1",
-    "Correct Frequency[Hz]": "0",
-    "SMS Confirmation": OFF,
-    "Exclude Channel From Roaming": "0",
-    "DMR MODE": "0",
-    "DataACK Disable": "0",
-    "R5toneBot": "0",
-    "R5ToneEot": "0",
-}
-
-zone_fields_578_1_11 = {
-    "No.": None,
-    "Zone Name": None,
-    "Zone Channel Member": None,
-    "Zone Channel Member RX Frequency": None,
-    "Zone Channel Member TX Frequency": None,
-    "A Channel": None,
-    "A Channel RX Frequency": None,
-    "A Channel TX Frequency": None,
-    "B Channel": None,
-    "B Channel RX Frequency": None,
-    "B Channel TX Frequency": None,
-}
-
-scanlist_fields_578_1_11 = {
-    "No.": None,
-    "Scan List Name": None,
-    "Scan Channel Member": None,
-    "Scan Channel Member RX Frequency": None,
-    "Scan Channel Member TX Frequency": None,
-    "Scan Mode": OFF,
-    "Priority Channel Select": "Priority Channel Select1",
-    "Priority Channel 1": "Current Channel",
-    "Priority Channel 1 RX Frequency": "",
-    "Priority Channel 1 TX Frequency": "",
-    "Priority Channel 2": OFF,
-    "Priority Channel 2 RX Frequency": "",
-    "Priority Channel 2 TX Frequency": "",
-    "Revert Channel": "Selected",
-    "Look Back Time A[s]": "2.0",
-    "Look Back Time B[s]": "3.0",
-    "Dropout Delay Time[s]": "3.1",
-    "Dwell Time[s]": "3.1",
-}
-
-channel_fields_578_1_21 = {
-    "No.": None,
-    "Channel Name": None,
-    "Receive Frequency": None,
-    "Transmit Frequency": None,
-    "Channel Type": None,
-    "Transmit Power": "High",
-    "Band Width": "25K",
-    "CTCSS/DCS Decode": OFF,
-    "CTCSS/DCS Encode": OFF,
-    "Contact": "",
-    "Contact Call Type": "Group Call",
-    "Contact TG/DMR ID": "0",
-    "Radio ID": "",
-    "Busy Lock/TX Permit": "Always",
-    "Squelch Mode": "Carrier",
-    "Optional Signal": OFF,
-    "DTMF ID": "1",
-    "2Tone ID": "1",
-    "5Tone ID": "1",
-    "PTT ID": OFF,
-    "Color Code": "1",
-    "Slot": "1",
-    "Scan List": NONE,
-    "Receive Group List": NONE,
-    "PTT Prohibit": OFF,
-    "Reverse": OFF,
-    "TDMA": OFF,
-    "TDMA Adaptive": OFF,
-    "AES Digital Encryption": "Normal Encryption",
-    "Digital Encryption": OFF,
-    "Call Confirmation": OFF,
-    "Talk Around(Simplex)": OFF,
-    "Work Alone": OFF,
-    "Custom CTCSS": "251.1",
-    "2TONE Decode": "0",
-    "Ranging": OFF,
-    "Simplex": OFF,
-    "APRS RX": OFF,
     "Analog APRS PTT Mode": OFF,
     "Digital APRS PTT Mode": OFF,
     "APRS Report Type": OFF,
@@ -303,7 +241,7 @@ channel_fields_878_1_21 = {
     "2Tone ID": "1",
     "5Tone ID": "1",
     "PTT ID": OFF,
-    "RX Color Code": "1",
+    "Color Code": "1",
     "Slot": "1",
     "Scan List": NONE,
     "Receive Group List": NONE,
@@ -332,7 +270,61 @@ channel_fields_878_1_21 = {
     "DataACK Disable": "0",
     "R5toneBot": "0",
     "R5ToneEot": "0",
-    "TxCC": "1",
+}
+channel_fields_578_1_21 = {
+    "No.": None,
+    "Channel Name": None,
+    "Receive Frequency": None,
+    "Transmit Frequency": None,
+    "Channel Type": None,
+    "Transmit Power": "High",
+    "Band Width": "25K",
+    "CTCSS/DCS Decode": OFF,
+    "CTCSS/DCS Encode": OFF,
+    "Contact": "",
+    "Contact Call Type": "Group Call",
+    "Contact TG/DMR ID": "0",
+    "Radio ID": "",
+    "Busy Lock/TX Permit": "Always",
+    "Squelch Mode": "Carrier",
+    "Optional Signal": OFF,
+    "DTMF ID": "1",
+    "2Tone ID": "1",
+    "5Tone ID": "1",
+    "PTT ID": OFF,
+    "Color Code": "1",
+    "Slot": "1",
+    "Scan List": NONE,
+    "Receive Group List": NONE,
+    "PTT Prohibit": OFF,
+    "Reverse": OFF,
+    "TDMA": OFF,
+    "TDMA Adaptive": OFF,
+    "AES Digital Encryption": "Normal Encryption",
+    "Digital Encryption": OFF,
+    "Call Confirmation": OFF,
+    "Talk Around(Simplex)": OFF,
+    "Work Alone": OFF,
+    "Custom CTCSS": "251.1",
+    "2TONE Decode": "1",
+    "Ranging": OFF,
+    "Simplex": ON,
+    "APRS RX": OFF,
+    "Analog APRS PTT Mode": OFF,
+    "Digital APRS PTT Mode": OFF,
+    "APRS Report Type": OFF,
+    "Digital APRS Report Channel": "1",
+    "Correct Frequency[Hz]": "0",
+    "SMS Confirmation": OFF,
+    "Exclude Channel From Roaming": "0",
+    "DMR MODE": "0",
+    "DataACK Disable": "0",
+    "R5toneBot": "0",
+    "R5ToneEot": "0",
+    "Auto Scan": "0",
+    "Send Talker Alias": "0",
+    "ARC4": "0",
+    "ex_emg_kind": "0",
 }
 channel_fields_878_4_00 = {
     "No.": None,
@@ -369,9 +361,9 @@ channel_fields_878_4_00 = {
     "Talk Around(Simplex)": OFF,
     "Work Alone": OFF,
     "Custom CTCSS": "251.1",
-    "2TONE Decode": "0",
+    "2TONE Decode": "1",
     "Ranging": OFF,
-    "Through Mode": OFF,
+    "Through Mode": ON,
     "APRS RX": OFF,
     "Analog APRS PTT Mode": OFF,
     "Digital APRS PTT Mode": OFF,
@@ -384,17 +376,15 @@ channel_fields_878_4_00 = {
     "DataACK Disable": "0",
     "R5toneBot": "0",
     "R5ToneEot": "0",
-    "Auto Scan": OFF,
-    "Ana Aprs Mute": OFF,
-    "Send Talker Alias": OFF,
+    "Auto Scan": "0",
+    "Ana Aprs Mute": "0",
+    "Send Talker Alias": "0",
     "AnaAprsTxPath": "0",
-    "ARC4": OFF,
+    "ARC4": "0",
     "ex_emg_kind": "0",
     "TxCC": "1",
-    "TxCC": "1",
 }
-
-channel_fields_890_1_03 = {
+channel_fields_890_1_05 = {
     "No.": None,
     "Channel Name": None,
     "Receive Frequency": None,
@@ -429,7 +419,7 @@ channel_fields_890_1_03 = {
     "Talk Around(Simplex)": OFF,
     "Work Alone": OFF,
     "Custom CTCSS": "251.1",
-    "2TONE Decode": "0",
+    "2TONE Decode": "1",
     "Ranging": OFF,
     "Idle TX": OFF,
     "APRS RX": OFF,
@@ -444,38 +434,38 @@ channel_fields_890_1_03 = {
     "DataACK Disable": "0",
     "R5toneBot": "0",
     "R5ToneEot": "0",
-    "Auto Scan": OFF,
-    "Ana APRS Mute": OFF,
-    "Send Talker Alias DMR/NX": OFF,
+    "Auto Scan": "0",
+    "Ana APRS Mute": "0",
+    "Send Talker Alias DMR/NX": "0",
     "AnaAprsTxPath": "0",
-    "ARC4": OFF,
+    "ARC4": "0",
     "ex_emg_kind": "0",
     "Rpga_Mdc": "0",
-    "DisturEn": OFF,
-    "DisturFreq": "0",
-    "dmr_crc_ignore": OFF,
-    "compand": OFF,
-    "tx_talkalaes": OFF,
-    "dup_call": OFF,
+    "DisturEn": "0",
+    "DisturFreq": "13",
+    "dmr_crc_ignore": "0",
+    "compand": "0",
+    "tx_talkalaes": "0",
+    "dup_call": "0",
     "tx_int": "0",
     "BtRxState": "0",
-    "idle_tx": OFF,
-    "nxdn_wn": "0",
+    "idle_tx": "0",
+    "nxdn_wn": "1",
     "NxdnRpga": "0",
     "nxdnSqCon": "0",
-    "NxdnTxBusy": OFF,
-    "NxDnPttId": OFF,
-    "EnRan": OFF,
-    "DeRan": OFF,
+    "NxdnTxBusy": "0",
+    "NxDnPttId": "0",
+    "EnRan": "0",
+    "DeRan": "0",
     "NxdnEncry": "0",
-    "NxdnGroupId": "0",
+    "NxdnGroupId": "255",
     "NxdnIdNum": "0",
     "NxdnStateNum": "0",
     "txcc": "1",
 }
 channel_filename = "Channel.CSV"
 
-scanlist_fields_578_1_21 = {
+scanlist_fields_578_1_11 = {
     "No.": None,
     "Scan List Name": None,
     "Scan Channel Member": None,
@@ -509,9 +499,21 @@ scanlist_fields_868_1_39 = {
     "Dropout Delay Time[s]": "3.1",
     "Dwell Time[s]": "3.1",
 }
+scanlist_fields_890_1_05 = dict(
+    scanlist_fields_578_1_11,
+    **{
+        "Priority Channel Select": OFF,
+        "Priority Channel 1": "",
+        "Priority Channel 2": "",
+        "Look Back Time A[s]": "1.5",
+        "Look Back Time B[s]": "2.5",
+        "Dropout Delay Time[s]": "2.9",
+        "Dwell Time[s]": "2.9",
+    },
+)
 scanlist_filename = "ScanList.CSV"
 
-zone_fields_578_1_21 = {
+zone_fields_578_1_11 = {
     "No.": None,
     "Zone Name": None,
     "Zone Channel Member": None,
@@ -523,7 +525,6 @@ zone_fields_578_1_21 = {
     "B Channel": None,
     "B Channel RX Frequency": None,
     "B Channel TX Frequency": None,
-    "Zone Hide": 0,
 }
 zone_fields_868_1_39 = {
     "No.": None,
@@ -532,7 +533,26 @@ zone_fields_868_1_39 = {
     "A Channel": None,
     "B Channel": None,
 }
+# CPS 578 1.21 / 878 4.00 / 890 1.05 export this column with a trailing space
+zone_fields_578_1_21 = dict(zone_fields_578_1_11, **{"Zone Hide ": "0"})
 zone_filename = "Zone.CSV"
+zone_filename_890 = "DMRZone.CSV"
+
+gps_roaming_fields = (
+    "OnOff",
+    "Zone",
+    "Latitude Degree",
+    "North or South",
+    "Longtitude Degree",
+    "East or West",
+    "Latitude Minute",
+    "Latitude Minute1",
+    "Longtitude Minute",
+    "Longtitude Minute1",
+    "Radius(Meter)",
+)
+gps_roaming_filename = "GPSRoaming.CSV"
+GPS_ROAMING_MAX = 32
 
 SUPPORTED_RADIOS = {
     "578_1_11": dict(
@@ -547,23 +567,6 @@ SUPPORTED_RADIOS = {
         zone_filename=zone_filename,
         talkgroup=talkgroup_fields,
         talkgroup_filename=talkgroup_filename_578_1_11,
-        replace_field_names={
-            "Through Mode": "Simplex",
-        },
-        remove_fields=[],
-    ),
-    "578_1_21": dict(
-        version="1.21",
-        expand_members=True,
-        frequency_range=(COMMERCIAL_VHF, AMATEUR_220, COMMERCIAL_UHF),
-        channel=channel_fields_578_1_21,
-        channel_filename=channel_filename,
-        scanlist=scanlist_fields_578_1_21,
-        scanlist_filename=scanlist_filename,
-        zone=zone_fields_578_1_21,
-        zone_filename=zone_filename,
-        talkgroup=talkgroup_fields,
-        talkgroup_filename=talkgroup_filename_578_1_21,
         replace_field_names={
             "Through Mode": "Simplex",
         },
@@ -602,51 +605,83 @@ SUPPORTED_RADIOS = {
         replace_field_names={},
         remove_fields=[],
     ),
+    "578_1_21": dict(
+        version="1.21",
+        expand_members=True,
+        frequency_range=(COMMERCIAL_VHF, AMATEUR_220, COMMERCIAL_UHF),
+        channel=channel_fields_578_1_21,
+        channel_filename=channel_filename,
+        scanlist=scanlist_fields_578_1_11,
+        scanlist_filename=scanlist_filename,
+        zone=zone_fields_578_1_21,
+        zone_filename=zone_filename,
+        talkgroup=talkgroup_fields_578_1_21,
+        talkgroup_filename=talkgroup_filename_578_1_11,
+        gps_roaming=True,
+        replace_field_names={
+            "Through Mode": "Simplex",
+        },
+        remove_fields=[],
+    ),
     "878_4_00": dict(
         version="4.00",
         expand_members=True,
         frequency_range=(COMMERCIAL_VHF, COMMERCIAL_UHF),
         channel=channel_fields_878_4_00,
         channel_filename=channel_filename,
-        scanlist=scanlist_fields_578_1_21,
+        scanlist=scanlist_fields_578_1_11,
         scanlist_filename=scanlist_filename,
         zone=zone_fields_578_1_21,
         zone_filename=zone_filename,
-        talkgroup=talkgroup_fields,
+        talkgroup=talkgroup_fields_878_4_00,
         talkgroup_filename=talkgroup_filename,
-        replace_field_names={},
+        gps_roaming=True,
+        tx_color_code_field="TxCC",
+        replace_field_names={
+            "Color Code": "RX Color Code",
+        },
         remove_fields=[],
     ),
-    # 878v2_4_00 produces identical output to 878_4_00, so omitted to avoid duplication
-    "890_1_03": dict(
-        version="1.03",
+    "890_1_05": dict(
+        version="1.05",
         expand_members=True,
-        frequency_range=(COMMERCIAL_VHF, AMATEUR_220, COMMERCIAL_UHF),
-        channel=channel_fields_890_1_03,
-        channel_filename="Channel.CSV",
-        scanlist=scanlist_fields_578_1_21,
+        frequency_range=(COMMERCIAL_VHF, COMMERCIAL_UHF),
+        channel=channel_fields_890_1_05,
+        channel_filename=channel_filename,
+        scanlist=scanlist_fields_890_1_05,
         scanlist_filename=scanlist_filename,
         zone=zone_fields_578_1_21,
-        zone_filename="DMRZone.CSV",
-        talkgroup=talkgroup_fields,
-        talkgroup_filename=talkgroup_filename,
-        replace_field_names={},
-        remove_fields=[],
+        zone_filename=zone_filename_890,
+        talkgroup=talkgroup_fields_878_4_00,
+        talkgroup_filename=talkgroup_filename_890,
+        gps_roaming=True,
+        tx_color_code_field="txcc",
+        replace_field_names={
+            "Color Code": "RX Color Code",
+            "Contact": "Contact/Talk Group",
+            "Contact Call Type": "Contact/Talk Group Call Type",
+            "Contact TG/DMR ID": "Contact/Talk Group TG/DMR ID",
+        },
+        remove_fields=["Through Mode"],
     ),
 }
+# The 890 CPS 1.03 and 1.05 channel exports are identical
+SUPPORTED_RADIOS["890_1_03"] = SUPPORTED_RADIOS["890_1_05"]
 
-DEFAULT_SUPPORTED_RADIOS = ("578_1_21", "868_1_39", "878_4_00", "890_1_03")
+DEFAULT_SUPPORTED_RADIOS = ("578_1_11", "868_1_39", "878_1_21")
 
 
-def Talkgroup_to_dict_basic(index, talkgroup):
-    """Basic talkgroup dict for 868 (which doesn't support extended fields)."""
-    return {
+def Talkgroup_to_dict(index, talkgroup, metadata=None):
+    d = {
         "No.": str(index + 1),
         "Radio ID": str(talkgroup.dmrid),
         "Name": talkgroup.name,
         "Call Type": str(talkgroup.kind) + " Call",
         "Call Alert": NONE,
     }
+    if metadata is not None:
+        d.update(metadata(talkgroup))
+    return d
 
 
 def Talkgroup_to_channel_detail(talkgroup):
@@ -670,8 +705,6 @@ def AnalogChannel_to_dict(channel):
 def DigitalChannel_to_dict(channel):
     d = {
         "Color Code": str(channel.color_code),
-        "RX Color Code": str(channel.color_code),
-        "txcc": str(channel.color_code),
         "Busy Lock/TX Permit": TXPermit.value_from(channel),
         "DMR MODE": DMR_MODE.value_from(channel),
         # On the 578 and 878, DMR MODE = "Simplex" (0) channels
@@ -746,113 +779,149 @@ def ScanList_to_dict(index, scanlist, expand_members):
     return d
 
 
-def get_radioid_user_lookup(user_type="dmr"):
+def _degrees_minutes(value):
     """
-    Fetch user data from radioid.net and create lookup dictionary.
-    
-    Args:
-        user_type: "dmr" (users.csv) or "nxdn" (nxdn.csv)
-    
-    Returns:
-        dict: {radio_id: {callsign, city, state, country}}
+    Split decimal degrees into (whole degrees, minutes) for the CPS GPS Roaming table.
     """
-    import csv
-    import io
-    try:
-        import requests
-    except ImportError:
-        logger.warning("requests module not available, skipping radioid.net lookup")
-        return {}
-    
-    try:
-        if user_type.lower() == "nxdn":
-            url = "https://www.radioid.net/static/nxdn.csv"
-        else:
-            url = "https://www.radioid.net/static/user.csv"
-        
-        response = requests.get(url, timeout=30)
-        response.raise_for_status()
-        
-        reader = csv.DictReader(io.StringIO(response.text))
-        lookup = {}
-        
-        for row in reader:
-            rid = row.get("RADIO_ID", "").strip()
-            if not rid:
-                continue
-            
-            lookup[int(rid)] = {
-                "callsign": row.get("CALLSIGN", "").strip(),
-                "city": row.get("CITY", "").strip(),
-                "state": row.get("STATE", "").strip(),
-                "country": row.get("COUNTRY", "").strip(),
-            }
-        
-        logger.info("Loaded %d %s users from radioid.net", len(lookup), user_type.upper())
-        return lookup
-        
-    except Exception as e:
-        logger.warning("Failed to fetch radioid.net %s data: %s", user_type, e)
-        return {}
+    value = abs(float(value))
+    degrees = int(value)
+    minutes = (value - degrees) * 60
+    return degrees, minutes
 
 
-def Talkgroup_to_dict(index, talkgroup):
+def GPSRoaming_to_dict(zone_index, latitude, longitude, radius_m):
     """
-    Convert a talkgroup to CSV dict row.
-    
-    Args:
-        index: Row number (for "No." field)
-        talkgroup: Talkgroup object with dmrid, name, kind, timeslot
-    
-    Returns:
-        dict: CSV row data
+    Build one GPSRoaming.CSV row.
+
+    The CPS splits each coordinate into degrees, a direction flag, and two
+    minute columns ("Minute" and "Minute1"). This writes whole and decimal
+    minutes as "MM.mm" in the first column and the remaining fraction of a
+    minute, scaled to hundredths, in the second. Verify against a CPS export
+    with a manually entered point before relying on it.
     """
+    lat_deg, lat_min = _degrees_minutes(latitude)
+    lon_deg, lon_min = _degrees_minutes(longitude)
+
+    def _split(minutes):
+        first = int(minutes * 100) / 100
+        second = (minutes - first) * 10000
+        return "{:05.2f}".format(first), "{:05.2f}".format(second)
+
+    lat_m, lat_m1 = _split(lat_min)
+    lon_m, lon_m1 = _split(lon_min)
     return {
-        "No.": str(index + 1),
-        "Radio ID": str(talkgroup.dmrid),
-        "Name": talkgroup.name,
-        "Call Type": str(talkgroup.kind) + " Call",
-        "Call Alert": NONE,
+        "OnOff": "1",
+        "Zone": str(zone_index),
+        "Latitude Degree": str(lat_deg),
+        "North or South": "0" if float(latitude) >= 0 else "1",
+        "Longtitude Degree": str(lon_deg),
+        "East or West": "0" if float(longitude) >= 0 else "1",
+        "Latitude Minute": lat_m,
+        "Latitude Minute1": lat_m1,
+        "Longtitude Minute": lon_m,
+        "Longtitude Minute1": lon_m1,
+        "Radius(Meter)": str(int(radius_m)),
     }
 
 
-def Codeplug_to_anytone_csv(cp, output_dir, models=None):
+GPS_ROAMING_EMPTY = {
+    "OnOff": "0",
+    "Zone": "0",
+    "Latitude Degree": "0",
+    "North or South": "0",
+    "Longtitude Degree": "0",
+    "East or West": "0",
+    "Latitude Minute": "00.00",
+    "Latitude Minute1": "00.00",
+    "Longtitude Minute": "00.00",
+    "Longtitude Minute1": "00.00",
+    "Radius(Meter)": "0",
+}
+
+
+def write_gps_roaming(path, zones, gps_roaming):
+    """
+    Write GPSRoaming.CSV.
+
+    :param zones: the ordered zones written to the radio's zone file
+    :param gps_roaming: sequence of (zone_name, latitude, longitude, radius_m)
+    """
+    zone_index = {zone.name: ix for ix, zone in enumerate(zones)}
+    rows = []
+    for zone_name, latitude, longitude, radius_m in gps_roaming:
+        if zone_name not in zone_index:
+            logger.warning("GPS roaming: zone %r is not in the codeplug, skipping", zone_name)
+            continue
+        rows.append(
+            GPSRoaming_to_dict(zone_index[zone_name], latitude, longitude, radius_m)
+        )
+    if len(rows) > GPS_ROAMING_MAX:
+        logger.warning(
+            "GPS roaming: %d points exceed the radio limit of %d, truncating",
+            len(rows),
+            GPS_ROAMING_MAX,
+        )
+        rows = rows[:GPS_ROAMING_MAX]
+    rows.extend([GPS_ROAMING_EMPTY] * (GPS_ROAMING_MAX - len(rows)))
+    with Path(path).open("w", newline="") as f:
+        csvw = csv.DictWriter(f, gps_roaming_fields, quoting=csv.QUOTE_ALL)
+        csvw.writeheader()
+        csvw.writerows(rows)
+
+
+def Codeplug_to_anytone_csv(
+    cp, output_dir, models=None, talkgroup_metadata=None, gps_roaming=None
+):
+    """
+    :param talkgroup_metadata: callable(Talkgroup) -> dict of extra talkgroup
+        columns (City, State, Country, Remarks...) for models that have them
+    :param gps_roaming: sequence of (zone_name, latitude, longitude, radius_m)
+        written to GPSRoaming.CSV for models that support it
+    """
     if models is None:
         models = tuple(DEFAULT_SUPPORTED_RADIOS)
-    
     for model_id in models:
         radio_dir = Path(output_dir) / model_id
         radio_dir.mkdir(parents=True, exist_ok=True)
         model = SUPPORTED_RADIOS[model_id]
         # filter down to supported frequency ranges
         mcp = cp.filter(ranges=model["frequency_range"])
-        
+        tg_fields = model["talkgroup"]
         with (radio_dir / model["talkgroup_filename"]).open("w", newline="") as f:
-            csvw = csv.DictWriter(f, talkgroup_fields)
+            csvw = csv.DictWriter(f, tg_fields, extrasaction="ignore")
             csvw.writeheader()
             for ix, tg in enumerate(
                 uniquify_contacts(mcp.contacts, ignore_timeslot=True)
             ):
-                tg_dict = Talkgroup_to_dict(ix, tg)
-                # Only write fields that are in the CSV writer's fieldnames
-                csvw.writerow({k: tg_dict.get(k, "") for k in talkgroup_fields})
-        
+                d = dict.fromkeys(tg_fields, "")
+                d.update(
+                    Talkgroup_to_dict(
+                        ix,
+                        tg,
+                        metadata=talkgroup_metadata if len(tg_fields) > 5 else None,
+                    )
+                )
+                csvw.writerow(d)
         with (radio_dir / model["channel_filename"]).open("w", newline="") as f:
-            csvw = csv.DictWriter(f, tuple(model["channel"].keys()))
+            csvw = csv.DictWriter(
+                f, tuple(model["channel"].keys()), extrasaction="ignore"
+            )
             csvw.writeheader()
             for ix, channel in enumerate(mcp.channels):
                 d = model["channel"].copy()
                 d.update(Channel_to_dict(ix, channel, mcp))
-                # Only write fields that are in the CSV writer's fieldnames
-                d_filtered = {k: d[k] for k in tuple(model["channel"].keys()) if k in d}
-                csvw.writerow(replace_field_names(remove_fields(d_filtered, model), model))
-        
+                d = replace_field_names(remove_fields(d, model), model)
+                tx_cc_field = model.get("tx_color_code_field")
+                if tx_cc_field and isinstance(channel, DigitalChannel):
+                    d[tx_cc_field] = str(channel.color_code)
+                csvw.writerow(d)
         with (radio_dir / model["zone_filename"]).open("w", newline="") as f:
             csvw = csv.DictWriter(f, tuple(model["zone"].keys()))
             csvw.writeheader()
             for ix, zone in enumerate(mcp.zones):
-                csvw.writerow(Zone_to_dict(ix, zone, model["expand_members"]))
-        
+                d = model["zone"].copy()
+                d.update(Zone_to_dict(ix, zone, model["expand_members"]))
+                csvw.writerow(d)
         with (radio_dir / model["scanlist_filename"]).open("w", newline="") as f:
             csvw = csv.DictWriter(f, tuple(model["scanlist"].keys()))
             csvw.writeheader()
@@ -860,5 +929,8 @@ def Codeplug_to_anytone_csv(cp, output_dir, models=None):
                 d = model["scanlist"].copy()
                 d.update(ScanList_to_dict(ix, sl, model["expand_members"]))
                 csvw.writerow(d)
-        
+        if gps_roaming and model.get("gps_roaming"):
+            write_gps_roaming(
+                radio_dir / gps_roaming_filename, mcp.zones, gps_roaming
+            )
         logger.info("Wrote Anytone %s CSV files to '%s'", model_id, radio_dir)
