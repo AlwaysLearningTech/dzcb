@@ -13,6 +13,7 @@ import dzcb.model
         (3100, ("", "United States")),
         (3027, ("", "Canada")),
         (91, ("", "")),
+        (312488, ("", "United States")),
         (9998, ("", "")),
     ),
 )
@@ -34,6 +35,27 @@ def test_talkgroup_metadata_remarks():
     assert meta(same)["Remarks"] == ""
     unknown = dzcb.model.Talkgroup("Local 1", 3181, dzcb.model.ContactType.GROUP, timeslot=1)
     assert meta(unknown)["Remarks"] == ""
+
+
+@pytest.mark.parametrize(
+    "name,bm_name,expected",
+    (
+        ("WA 1", "Washington - 10 Minute Limit", True),
+        ("OR Central 2", "Central Oregon", True),
+        ("PNW Rgnl 2", "PNWR", True),
+        ("Local 1", "POTA", False),
+        ("Metro 2", "DVSwitch", False),
+        ("Puget Sound", "Washington TAC", False),
+    ),
+)
+def test_same_talkgroup(name, bm_name, expected):
+    assert dzcb.brandmeister.same_talkgroup(name, bm_name) is expected
+
+
+def test_collision_left_blank():
+    meta = dzcb.brandmeister.TalkgroupMetadata(names={3181: "POTA"})
+    local = dzcb.model.Talkgroup("Local 1", 3181, dzcb.model.ContactType.GROUP, timeslot=1)
+    assert meta(local) == {"State": "", "Country": "", "Remarks": ""}
 
 
 def test_offline_lookup_returns_empty(monkeypatch, tmp_path):

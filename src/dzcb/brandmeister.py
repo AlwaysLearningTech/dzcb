@@ -9,6 +9,7 @@ state talkgroups follow the 31 + FIPS convention (3153 = Washington).
 import json
 import logging
 from pathlib import Path
+import re
 import time
 
 import requests
@@ -96,19 +97,47 @@ def decode_location(dmrid):
     tgid = str(int(dmrid))
     state = ""
     country = MCC_COUNTRY.get(tgid[:3], "") if len(tgid) >= 4 else ""
-    if country == "United States" and tgid.startswith("31") and len(tgid) in (4, 5, 6):
-        # 31SS (statewide) and 31SSx / 31SSxx (regional within a state)
+    if country == "United States" and tgid.startswith("31") and len(tgid) in (4, 5):
+        # 31SS (statewide) and 31SSx (regional within a state)
         state = FIPS_STATE.get(tgid[2:4], "")
     return state, country
+
+
+_IGNORED_WORDS = {"minute", "limit"}
+
+
+def _words(name):
+    return {
+        w
+        for w in re.findall(r"[a-z0-9]+", name.lower())
+        if len(w) >= 2 and not w.isdigit() and w not in _IGNORED_WORDS
+    }
+
+
+def same_talkgroup(codeplug_name, bm_name):
+    """
+    Guess whether a codeplug talkgroup and the Brandmeister talkgroup with the same
+    ID are the same thing.
+
+    Other networks (c-Bridge, TGIF...) reuse IDs for unrelated talkgroups, e.g.
+    PNWDigital "Local 1" is 3181, which Brandmeister uses for POTA. The names
+    match when they share a word, or one word abbreviates the other ("WA 1" and
+    "Washington").
+    """
+    for a in _words(codeplug_name):
+        for b in _words(bm_name):
+            if a == b or b.startswith(a) or a.startswith(b):
+                return True
+    return False
 
 
 class TalkgroupMetadata:
     """
     Callable producing extra Anytone talkgroup columns for a Talkgroup.
 
-    Remarks gets the Brandmeister name when it differs from the codeplug
-    name, so a talkgroup that is named differently on a c-Bridge network
-    still shows its Brandmeister identity.
+    Columns are only filled when the Brandmeister talkgroup with the same ID
+    appears to be the same talkgroup (see same_talkgroup). Remarks gets the
+    Brandmeister name when it differs from the codeplug name.
     """
 
     def __init__(self, names=None):
@@ -121,10 +150,12 @@ class TalkgroupMetadata:
         return self._names
 
     def __call__(self, talkgroup):
-        state, country = decode_location(talkgroup.dmrid)
         bm_name = self.names.get(int(talkgroup.dmrid), "")
+        if not bm_name or not same_talkgroup(talkgroup.name, bm_name):
+            return {"State": "", "Country": "", "Remarks": ""}
+        state, country = decode_location(talkgroup.dmrid)
         remarks = ""
-        if bm_name and bm_name.lower() != talkgroup.name.lower():
+        if bm_name.lower() != talkgroup.name.lower():
             remarks = "BM: {}".format(bm_name)
         return {
             "State": state,
