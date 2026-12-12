@@ -177,3 +177,26 @@ def test_gps_roaming(complex_codeplug, tmp_path):
     assert all(r["OnOff"] == "0" for r in rows[1:])
     # legacy formats don't get a GPS roaming file
     assert not (tmp_path / "878_1_21" / "GPSRoaming.CSV").exists()
+
+
+@pytest.mark.parametrize(
+    "lat,lon,expected",
+    (
+        # 47.61 N = 47 deg 36.6000 min; 122.25 W = 122 deg 15.0000 min
+        (47.61, -122.25, ("47", "0", "36.60", "00.00", "122", "1", "15.00", "00.00")),
+        # 47.6062 N = 47 deg 36.3720 min
+        (47.6062, -122.3321, ("47", "0", "36.37", "20.00", "122", "1", "19.92", "60.00")),
+    ),
+)
+def test_gps_roaming_minutes(lat, lon, expected):
+    row = dzcb.anytone.GPSRoaming_to_dict(0, lat, lon, 1000)
+    assert (
+        row["Latitude Degree"],
+        row["North or South"],
+        row["Latitude Minute"],
+        row["Latitude Minute1"],
+        row["Longtitude Degree"],
+        row["East or West"],
+        row["Longtitude Minute"],
+        row["Longtitude Minute1"],
+    ) == expected

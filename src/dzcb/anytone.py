@@ -803,9 +803,10 @@ def GPSRoaming_to_dict(zone_index, latitude, longitude, radius_m):
     lon_deg, lon_min = _degrees_minutes(longitude)
 
     def _split(minutes):
-        first = int(minutes * 100) / 100
-        second = (minutes - first) * 10000
-        return "{:05.2f}".format(first), "{:05.2f}".format(second)
+        # work in 1/10000 minute to avoid float carry errors (36.5999 -> 36.60)
+        total = int(round(minutes * 10000))
+        first, second = divmod(total, 100)
+        return "{:05.2f}".format(first / 100), "{:05.2f}".format(float(second))
 
     lat_m, lat_m1 = _split(lat_min)
     lon_m, lon_m1 = _split(lon_min)
