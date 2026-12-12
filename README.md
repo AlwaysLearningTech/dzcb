@@ -88,6 +88,20 @@ of the output directory.
 
 (links fetched 2021/01/24)
 
+* **AT-D578UV II Plus** CPS 1.21 (`578_1_21`)
+* **AT-D878UVII Plus** CPS 4.00 (`878_4_00`): 2 m and 70 cm only
+* **AT-D890UV** CPS 1.05 (`890_1_05`; `890_1_03` is an alias): 2 m and 70 cm only
+
+The newer formats' column names and defaults are copied from real CPS exports.
+They aren't in the default set; ask for them with
+`--anytone 578_1_21 878_4_00 890_1_05` or `CodeplugRecipe(output_anytone=[...])`.
+
+With `CodeplugRecipe(anytone_talkgroup_metadata=True)`, the newer formats'
+talkgroup State, Country and Remarks columns are filled from Brandmeister's
+talkgroup list (cached for 7 days; skipped when offline). Because other networks
+reuse Brandmeister IDs for unrelated groups, they're only filled when the
+codeplug's talkgroup name matches Brandmeister's.
+
 ## GB3GF OpenGD77 CSV
 
 For import into [GB3GF CSV tool](http://www.gb3gf.co.uk/downloads.html).
@@ -171,10 +185,24 @@ and values in the [Repeaterbook API](https://www.repeaterbook.com/wiki/doku.php?
 provinces that should be included in the proximity search. Including more
 states will increase the time required to generate the codeplug.
 
-Repeaterbook API data is downloaded and cached in a user and platform-specific
-cache directory. Data will be refreshed if it is older than 12 hours. When
-downloading from Repeaterbook, a delay of 30 seconds is introduced between
-requests to reduce load on the repeaterbook servers.
+RepeaterBook's export API only answers approved applications (since
+2026-03-31). Request access at
+<https://www.repeaterbook.com/api/token_request.php>, then set:
+
+* `DZCB_REPEATERBOOK_TOKEN`: your personal token, sent as `X-RB-App-Token`
+* `DZCB_REPEATERBOOK_UA`: the User-Agent RepeaterBook approved for your application
+
+Without them, proximity zones are skipped with a warning and the rest of the
+codeplug still builds. RepeaterBook data may not be redistributed without their
+written permission, so don't publish codeplugs that contain it.
+
+States are queried one at a time by FIPS `state_id`, with a 30 second delay
+between requests. Responses are cached in a user and platform-specific cache
+directory for 1 hour, in line with RepeaterBook's retention terms. HTTP 429
+responses are retried after `Retry-After`.
+
+The optional `Analog` column matches either `Analog Capable` or `FM Analog`,
+whichever the API returns. An empty criteria cell matches anything.
 
 Please respect their servers and submit changes requests to repeaterbook
 directly.
@@ -191,6 +219,19 @@ Longview WA UHF 35mi,46.13819885,-122.93800354,35,miles,70cm,OPEN,On-Air
 ```
 
 (it's easy to search on repeaterbook and copy the info from the URL!)
+
+#### Non-overlapping regions and GPS roaming
+
+Two more optional columns:
+
+* `Exclusive=Yes`: exclusive zones don't overlap. Each repeater goes only to the
+  nearest exclusive zone whose radius contains it.
+* `Roam=Yes`: the zone's center and radius become an Anytone GPS roaming point.
+  With `CodeplugRecipe(anytone_gps_roaming=True)`, `GPSRoaming.CSV` is written
+  for 578 1.21, 878 4.00 and 890 1.05 (up to 32 points), each pointing at its
+  zone's position in the final zone order. Keep roaming zones at the top of the
+  order CSV so those positions stay stable. The minute-column encoding hasn't
+  yet been checked against a point entered in CPS.
 
 ### Simplex, GMRS, etc
 
