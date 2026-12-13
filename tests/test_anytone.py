@@ -22,6 +22,18 @@ CHANNEL_HEADER_578_1_21 = (
     "Exclude Channel From Roaming,DMR MODE,DataACK Disable,R5toneBot,R5ToneEot,Auto Scan,"
     "Send Talker Alias,ARC4,ex_emg_kind"
 )
+CHANNEL_HEADER_578_1_22 = (
+    "No.,Channel Name,Receive Frequency,Transmit Frequency,Channel Type,Transmit Power,"
+    "Band Width,CTCSS/DCS Decode,CTCSS/DCS Encode,Contact/TG,Contact/TG Call Type,"
+    "Contact/TG TG/DMR ID,Radio ID,Busy Lock/TX Permit,Squelch Mode,Optional Signal,DTMF ID,"
+    "2Tone ID,5Tone ID,PTT ID,Rx Color Code,Slot,Scan List,Receive Group List,PTT Prohibit,"
+    "Reverse,TDMA,TDMA Adaptive,AES Digital Encryption,Digital Encryption,"
+    "Call Confirmation,Talk Around(Simplex),Work Alone,Custom CTCSS,2TONE Decode,Ranging,"
+    "Simplex,APRS RX,Analog APRS PTT Mode,Digital APRS PTT Mode,APRS Report Type,"
+    "Digital APRS Report Channel,Correct Frequency[Hz],SMS Confirmation,"
+    "Exclude Channel From Roaming,DMR MODE,DataACK Disable,R5toneBot,R5ToneEot,Auto Scan,"
+    "Send Talker Alias,ARC4,ex_emg_kind,AnaAprsTxPath,TXCC"
+)
 CHANNEL_HEADER_878_4_00 = (
     "No.,Channel Name,Receive Frequency,Transmit Frequency,Channel Type,Transmit Power,"
     "Band Width,CTCSS/DCS Decode,CTCSS/DCS Encode,Contact,Contact Call Type,"
@@ -81,6 +93,7 @@ def read_rows(path):
     "model_id,channel_header,talkgroup_file,talkgroup_header,zone_file",
     (
         ("578_1_21", CHANNEL_HEADER_578_1_21, "ContactTalkGroups.CSV", TALKGROUP_HEADER_578_1_21, "Zone.CSV"),
+        ("578_1_22", CHANNEL_HEADER_578_1_22, "ContactTalkGroups.CSV", TALKGROUP_HEADER_878_890, "Zone.CSV"),
         ("878_4_00", CHANNEL_HEADER_878_4_00, "TalkGroups.CSV", TALKGROUP_HEADER_878_890, "Zone.CSV"),
         ("890_1_05", CHANNEL_HEADER_890_1_05, "DMRTalkGroups.CSV", TALKGROUP_HEADER_878_890, "DMRZone.CSV"),
     ),
@@ -99,7 +112,11 @@ def test_headers_match_cps_export(
 
 @pytest.mark.parametrize(
     "model_id,rx_cc,tx_cc",
-    (("878_4_00", "RX Color Code", "TxCC"), ("890_1_05", "RX Color Code", "txcc")),
+    (
+        ("578_1_22", "Rx Color Code", "TXCC"),
+        ("878_4_00", "RX Color Code", "TxCC"),
+        ("890_1_05", "RX Color Code", "txcc"),
+    ),
 )
 def test_tx_color_code_follows_channel(complex_codeplug, tmp_path, model_id, rx_cc, tx_cc):
     dzcb.anytone.Codeplug_to_anytone_csv(complex_codeplug, tmp_path, models=[model_id])
@@ -164,7 +181,7 @@ def test_gps_roaming(complex_codeplug, tmp_path):
     path = tmp_path / "578_1_21" / "GPSRoaming.CSV"
     assert first_line(path) == GPS_ROAMING_HEADER
     rows = read_rows(path)
-    assert len(rows) == dzcb.anytone.GPS_ROAMING_MAX
+    assert len(rows) == dzcb.anytone.GPS_ROAMING_ROWS
     zone_names = [z.name for z in complex_codeplug.zones]
     assert rows[0]["OnOff"] == "1"
     assert rows[0]["Zone"] == str(zone_names.index("Z_A"))
@@ -200,3 +217,33 @@ def test_gps_roaming_minutes(lat, lon, expected):
         row["Longtitude Minute"],
         row["Longtitude Minute1"],
     ) == expected
+
+
+@pytest.mark.parametrize(
+    "model_id,slots,empty_zone",
+    # as exported by 578 CPS 1.22, 878 CPS 4.00 and 890 CPS 1.05
+    (("578_1_22", 16, "0"), ("878_4_00", 32, "255"), ("890_1_05", 16, "0")),
+)
+def test_gps_roaming_slots(complex_codeplug, tmp_path, model_id, slots, empty_zone):
+    dzcb.anytone.Codeplug_to_anytone_csv(
+        complex_codeplug,
+        tmp_path,
+        models=[model_id],
+        gps_roaming=[("Z_A", 47.6, -122.3, 1000)],
+    )
+    rows = read_rows(tmp_path / model_id / "GPSRoaming.CSV")
+    assert len(rows) == 32
+    assert rows[0]["OnOff"] == "1"
+    assert all(r["OnOff"] == "0" and r["Zone"] == empty_zone for r in rows[1:slots])
+    filler = rows[slots:]
+    assert all(set(r.values()) <= {"255", "255.00", "33488895"} for r in filler)
+    assert len(filler) == 32 - slots
+
+
+def test_gps_roaming_truncates_to_slots(complex_codeplug, tmp_path):
+    points = [("Z_A", 47.0, -122.0, 1000)] * 20
+    dzcb.anytone.Codeplug_to_anytone_csv(
+        complex_codeplug, tmp_path, models=["578_1_22"], gps_roaming=points
+    )
+    rows = read_rows(tmp_path / "578_1_22" / "GPSRoaming.CSV")
+    assert sum(r["OnOff"] == "1" for r in rows) == 16

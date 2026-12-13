@@ -89,12 +89,13 @@ of the output directory.
 (links fetched 2021/01/24)
 
 * **AT-D578UV II Plus** CPS 1.21 (`578_1_21`)
+* **AT-D578UV** CPS 1.22 (`578_1_22`; exported from firmware 2.09)
 * **AT-D878UVII Plus** CPS 4.00 (`878_4_00`): 2 m and 70 cm only
 * **AT-D890UV** CPS 1.05 (`890_1_05`; `890_1_03` is an alias): 2 m and 70 cm only
 
 The newer formats' column names and defaults are copied from real CPS exports.
 They aren't in the default set; ask for them with
-`--anytone 578_1_21 878_4_00 890_1_05` or `CodeplugRecipe(output_anytone=[...])`.
+`--anytone 578_1_22 878_4_00 890_1_05` or `CodeplugRecipe(output_anytone=[...])`.
 
 With `CodeplugRecipe(anytone_talkgroup_metadata=True)`, the newer formats'
 talkgroup State, Country and Remarks columns are filled from Brandmeister's
@@ -228,9 +229,10 @@ Two more optional columns:
   nearest exclusive zone whose radius contains it.
 * `Roam=Yes`: the zone's center and radius become an Anytone GPS roaming point.
   With `CodeplugRecipe(anytone_gps_roaming=True)`, `GPSRoaming.CSV` is written
-  for 578 1.21, 878 4.00 and 890 1.05 (up to 32 points), each pointing at its
-  zone's position in the final zone order. Keep roaming zones at the top of the
-  order CSV so those positions stay stable. The minute-column encoding hasn't
+  for 578 1.21 and 1.22, 878 4.00 and 890 1.05, each pointing at its
+  zone's position in the final zone order. The 578 1.22 and 890 hold 16
+  points and the 878 holds 32; extra points are dropped with a warning. Keep
+  roaming zones at the top of the order CSV so those positions stay stable. The minute-column encoding hasn't
   yet been checked against a point entered in CPS.
 
 ### Simplex, GMRS, etc
