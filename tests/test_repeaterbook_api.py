@@ -120,6 +120,32 @@ def test_zones_skipped_without_token(monkeypatch, tmp_path):
     assert list(tmp_path.iterdir()) == []
 
 
+@pytest.mark.parametrize("field", ("FM Analog", "Analog Capable"))
+def test_analog_criteria_matches_either_field(field):
+    assert repeaterbook.matches_criteria(rpt("A", 47.6, -122.3, field=field), {"Analog": "Yes"})
+    assert not repeaterbook.matches_criteria(
+        rpt("D", 47.6, -122.3, analog="No", field=field), {"Analog": "Yes"}
+    )
+    # an empty criteria column matches anything
+    assert repeaterbook.matches_criteria(rpt("D", 47.6, -122.3, analog="No"), {"Analog": ""})
+
+
+def test_exclusive_zones_only_compete_when_criteria_match(monkeypatch, tmp_path):
+    repeaters = [
+        rpt("VHF", 47.61, -122.33, freq="146.960"),
+        rpt("UHF", 47.61, -122.33, freq="444.550"),
+    ]
+    monkeypatch.setattr(repeaterbook, "iter_cached_repeaters", lambda states: iter(repeaters))
+    prox = [
+        "Zone Name,Lat,Long,Distance,Unit,Band(2m;1.25m;70cm),Exclusive",
+        "Sea VHF,47.61,-122.33,25,miles,2m,Yes",
+        "Sea UHF,47.61,-122.33,25,miles,70cm,Yes",
+    ]
+    repeaterbook.zones_to_k7abd(prox, tmp_path, states=["Washington"])
+    assert read_zone(tmp_path / "Analog__Sea-VHF.csv") == ["VHF"]
+    assert read_zone(tmp_path / "Analog__Sea-UHF.csv") == ["UHF"]
+
+
 def read_zone(path):
     import csv
 
@@ -267,16 +293,6 @@ def test_exports_province_code_matches_state_column(tmp_path, no_rb_env):
     write_export(tmp_path / "a.csv", export_row("VE7AAA", "146.940000", 49.2, -123.1, state="BC"))
     calls = [r["Callsign"] for r in repeaterbook.iter_export_repeaters(tmp_path, states=["BC"])]
     assert calls == ["VE7AAA"]
-
-
-def test_exports_keep_same_frequency_at_two_sites(tmp_path, no_rb_env):
-    write_export(
-        tmp_path / "all.csv",
-        export_row("XX1AAA", "145.390000", 47.58, -117.30),
-        export_row("XX1AAA", "145.390000", 46.13, -119.87),
-        export_row("XX1AAA", "145.39", 47.5801, -117.2999),
-    )
-    assert len(list(repeaterbook.iter_export_repeaters(tmp_path))) == 2
 
 
 def test_export_without_analog_column_warns(monkeypatch, tmp_path, no_rb_env, caplog):

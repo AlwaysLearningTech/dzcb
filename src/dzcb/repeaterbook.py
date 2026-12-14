@@ -521,32 +521,24 @@ def zone_radius(zone):
     )
 
 
-def assign_exclusive_zones(repeaters, zones):
+def assign_exclusive_zones(candidates):
     """
-    Map each repeater to the nearest exclusive zone that contains it.
+    Map each repeater to the nearest exclusive zone that would take it.
 
-    :param zones: sequence of (name, zone) for zones with Exclusive=Yes
+    :param candidates: sequence of (name, zone, repeaters), where repeaters are
+        the ones that zone's radius, bands and criteria already accept. Only
+        zones that accept a repeater compete for it, so a 2 m zone and a 70 cm
+        zone at the same center both keep their repeaters.
     :return: dict of id(repeater) -> zone name
     """
-    assigned = {}
-    if not zones:
-        return assigned
-    centers = [(name, zone_center(zone), zone_radius(zone)) for name, zone in zones]
-    for r in repeaters:
-        try:
-            coords = (float(r["Lat"]), float(r["Long"]))
-        except (KeyError, TypeError, ValueError):
-            continue
-        best = None
-        for name, center, radius in centers:
-            distance = geopy.distance.distance(center, coords)
-            if radius is not None and distance > radius:
-                continue
-            if best is None or distance < best[1]:
-                best = (name, distance)
-        if best is not None:
-            assigned[id(r)] = best[0]
-    return assigned
+    best = {}
+    for name, zone, repeaters in candidates:
+        center = zone_center(zone)
+        for r in repeaters:
+            distance = geopy.distance.distance(center, (float(r["Lat"]), float(r["Long"])))
+            if id(r) not in best or distance < best[id(r)][1]:
+                best[id(r)] = (name, distance)
+    return {key: name for key, (name, _) in best.items()}
 
 
 def filter_repeaters(repeaters, zone):
@@ -781,7 +773,7 @@ def zones_to_k7abd(
     Write one K7ABD analog file per proximity zone.
 
     Zones marked Exclusive=Yes do not overlap: each repeater goes only to the
-    nearest exclusive zone that contains it.
+    nearest exclusive zone that accepts it (radius, bands and criteria).
 
     Repeaters come from the API when DZCB_REPEATERBOOK_TOKEN is set, otherwise
     from website export CSV files in exports (or DZCB_REPEATERBOOK_EXPORTS).
@@ -802,17 +794,20 @@ def zones_to_k7abd(
     check_coordinates(repeaters)
     zones = list(proximity_zones(input_csv))
     warn_missing_criteria(repeaters, zones)
+    matched = {name: filter_repeaters(repeaters, zone) for name, _, zone in zones}
     exclusive = assign_exclusive_zones(
-        repeaters,
-        [(name, zone) for name, _, zone in zones if is_truthy(zone.get(CSV_EXCLUSIVE, ""))],
+        [
+            (name, zone, matched[name])
+            for name, _, zone in zones
+            if is_truthy(zone.get(CSV_EXCLUSIVE, ""))
+        ]
     )
     for name, slug, zone in zones:
         out_file = Path(output_dir) / "Analog__{}.csv".format(slug)
         total_channels = 0
+        zone_repeaters = matched[name]
         if is_truthy(zone.get(CSV_EXCLUSIVE, "")):
-            zone_repeaters = [r for r in repeaters if exclusive.get(id(r)) == name]
-        else:
-            zone_repeaters = repeaters
+            zone_repeaters = [r for r in zone_repeaters if exclusive.get(id(r)) == name]
         with open(out_file, "w", newline="") as out:
             csvw = csv.DictWriter(
                 out,
@@ -820,7 +815,7 @@ def zones_to_k7abd(
             )
             csvw.writeheader()
             ordered = lead_order(
-                filter_repeaters(zone_repeaters, zone),
+                zone_repeaters,
                 lead=int(zone.get(CSV_LEAD) or 0),
                 center=zone_center(zone) if zone.get(CSV_LAT) else None,
                 bands=_bands(zone.get(CSV_LEAD_BANDS)),
