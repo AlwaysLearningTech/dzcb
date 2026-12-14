@@ -938,7 +938,7 @@ def Codeplug_to_anytone_csv(
         mcp = cp.filter(ranges=model["frequency_range"])
         tg_fields = model["talkgroup"]
         with (radio_dir / model["talkgroup_filename"]).open("w", newline="") as f:
-            csvw = csv.DictWriter(f, tg_fields, extrasaction="ignore")
+            csvw = csv.DictWriter(f, tg_fields)
             csvw.writeheader()
             for ix, tg in enumerate(
                 uniquify_contacts(mcp.contacts, ignore_timeslot=True)
@@ -953,9 +953,7 @@ def Codeplug_to_anytone_csv(
                 )
                 csvw.writerow(d)
         with (radio_dir / model["channel_filename"]).open("w", newline="") as f:
-            csvw = csv.DictWriter(
-                f, tuple(model["channel"].keys()), extrasaction="ignore"
-            )
+            csvw = csv.DictWriter(f, tuple(model["channel"].keys()))
             csvw.writeheader()
             for ix, channel in enumerate(mcp.channels):
                 d = model["channel"].copy()
