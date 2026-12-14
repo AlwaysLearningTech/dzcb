@@ -229,6 +229,8 @@ class CodeplugRecipe:
     :param source_repeaterbook_routes: optional. Path to a route zones CSV (Zone Name, Export,
         band and criteria columns); each Export file in repeaterbook_exports becomes one zone in
         the export's order (e.g. a highway export, in direction of travel).
+    :param merge_zones: optional. Combine same-named zones from different K7ABD files into one
+        zone (analog channels first, then digital), instead of numbering the later ones.
     :param repeaterbook_leads: optional. Path to a pinned leads CSV (Zone Name, Callsign,
         Frequency, optional Input Frequency, PL Tone, TSQ Tone, City, Landmark): those repeaters
         go first in the named proximity or route zones, even if they weren't in the zone.
@@ -329,6 +331,7 @@ class CodeplugRecipe:
         default=False, validator=required_bool, converter=bool
     )
     anytone_gps_roaming = attr.ib(default=False, validator=required_bool, converter=bool)
+    merge_zones = attr.ib(default=False, validator=required_bool, converter=bool)
 
     # additional options
     repeaterbook_states = attr.ib(default=dzcb.repeaterbook.REPEATERBOOK_DEFAULT_STATES)
@@ -558,7 +561,7 @@ class CodeplugRecipe:
 
     def build_codeplug(self):
         self._codeplug = (
-            dzcb.k7abd.Codeplug_from_k7abd(self.cache_dir)
+            dzcb.k7abd.Codeplug_from_k7abd(self.cache_dir, merge_zones=self.merge_zones)
             .filter(replacements=self._replacements, **self._ordering)
             .replace_scanlists(self._scanlists)
         )

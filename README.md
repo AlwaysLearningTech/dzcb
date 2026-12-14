@@ -244,6 +244,15 @@ be heard (for example in the middle of the night):
 RepeaterBook has no measure of how busy a repeater is, so pin the ones local
 hams know are monitored.
 
+#### Mixed analog and digital zones
+
+By default, zones with the same name in different K7ABD files stay separate,
+and the later ones are numbered. With the recipe's `merge_zones=True` they
+become one zone: analog channels first (Analog files), then digital
+(Digital-Others, then Digital-Repeaters), each file in name order. Anytone
+zones can hold both kinds, so a route zone can carry its FM repeaters and a
+wide-area DMR talkgroup's sites together.
+
 #### Route zones
 
 `--repeaterbook-routes-csv` (recipe: `source_repeaterbook_routes`) builds one
