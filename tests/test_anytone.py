@@ -84,6 +84,11 @@ def first_line(path):
     return path.read_text().splitlines()[0]
 
 
+def quoted(header):
+    # CPS quotes every field in its exports
+    return ",".join('"{}"'.format(field) for field in header.split(","))
+
+
 def read_rows(path):
     with path.open(newline="") as f:
         return list(csv.DictReader(f))
@@ -103,9 +108,9 @@ def test_headers_match_cps_export(
 ):
     dzcb.anytone.Codeplug_to_anytone_csv(complex_codeplug, tmp_path, models=[model_id])
     radio_dir = tmp_path / model_id
-    assert first_line(radio_dir / "Channel.CSV") == channel_header
-    assert first_line(radio_dir / talkgroup_file) == talkgroup_header
-    assert first_line(radio_dir / zone_file) == ZONE_HEADER
+    assert first_line(radio_dir / "Channel.CSV") == quoted(channel_header)
+    assert first_line(radio_dir / talkgroup_file) == quoted(talkgroup_header)
+    assert first_line(radio_dir / zone_file) == quoted(ZONE_HEADER)
     for row in read_rows(radio_dir / zone_file):
         assert row["Zone Hide "] == "0"
 
@@ -165,7 +170,7 @@ def test_talkgroup_metadata(complex_codeplug, tmp_path):
     assert "Country" not in rows_578[0]
     assert all(r["State"] == "WA" for r in rows_578)
     # legacy formats keep the 5 column layout
-    assert first_line(tmp_path / "878_1_21" / "TalkGroups.CSV") == (
+    assert first_line(tmp_path / "878_1_21" / "TalkGroups.CSV") == quoted(
         "No.,Radio ID,Name,Call Type,Call Alert"
     )
 
@@ -189,7 +194,8 @@ def test_gps_roaming(complex_codeplug, tmp_path):
     assert rows[0]["North or South"] == "0"
     assert rows[0]["Longtitude Degree"] == "122"
     assert rows[0]["East or West"] == "1"
-    assert rows[0]["Latitude Minute"] == "36.37"
+    assert rows[0]["Latitude Minute"] == "36.00"
+    assert rows[0]["Latitude Minute1"] == "37.00"
     assert rows[0]["Radius(Meter)"] == "40000"
     assert all(r["OnOff"] == "0" for r in rows[1:])
     # legacy formats don't get a GPS roaming file
@@ -199,10 +205,12 @@ def test_gps_roaming(complex_codeplug, tmp_path):
 @pytest.mark.parametrize(
     "lat,lon,expected",
     (
-        # 47.61 N = 47 deg 36.6000 min; 122.25 W = 122 deg 15.0000 min
-        (47.61, -122.25, ("47", "0", "36.60", "00.00", "122", "1", "15.00", "00.00")),
-        # 47.6062 N = 47 deg 36.3720 min
-        (47.6062, -122.3321, ("47", "0", "36.37", "20.00", "122", "1", "19.92", "60.00")),
+        # entered in CPS 1.06 as 47 36.50 N, 122 19.75 W and exported
+        (47 + 36.5 / 60, -(122 + 19.75 / 60), ("47", "0", "36.00", "50.00", "122", "1", "19.00", "75.00")),
+        # 47.61 N = 47 deg 36.60 min; 122.25 W = 122 deg 15.00 min
+        (47.61, -122.25, ("47", "0", "36.00", "60.00", "122", "1", "15.00", "00.00")),
+        # 47.6062 N = 47 deg 36.372 min, rounded to hundredths
+        (47.6062, -122.3321, ("47", "0", "36.00", "37.00", "122", "1", "19.00", "93.00")),
         # just under a whole degree rounds up to it, never to 60 minutes
         (47.9999999, -121.9999999, ("48", "0", "00.00", "00.00", "122", "1", "00.00", "00.00")),
     ),

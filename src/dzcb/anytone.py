@@ -6,10 +6,11 @@ Supported CPS versions
     578: 1.11, 1.21, 1.22
     868: 1.39
     878: 1.21, 4.00
-    890: 1.05 (alias 890_1_03)
+    890: 1.05, 1.06 (alias 890_1_03)
 
 Field lists and default values for 578 1.21 and 1.22, 878 4.00 and 890 1.05 are taken
-from files exported by those CPS versions.
+from files exported by those CPS versions. 890 CPS 1.06 exports the same columns as
+1.05. Every field is quoted, as CPS quotes every field in its own exports.
 
 """
 import csv
@@ -829,15 +830,17 @@ def ScanList_to_dict(index, scanlist, expand_members):
 
 def _degrees_minutes(value):
     """
-    Split decimal degrees into (whole degrees, minutes in 1/10000 minute) for
-    the CPS GPS Roaming table.
+    Split decimal degrees into (whole degrees, whole minutes, hundredths of a
+    minute) for the CPS GPS Roaming table.
 
-    The whole coordinate is rounded before the degrees are split off, so a
-    value just under a whole degree (47.9999999) becomes 48 degrees 0 minutes,
-    never 47 degrees 60 minutes.
+    The whole coordinate is rounded to 1/100 minute before the degrees are
+    split off, so a value just under a whole degree (47.9999999) becomes 48
+    degrees 0 minutes, never 47 degrees 60 minutes.
     """
-    total = int(round(abs(float(value)) * 60 * 10000))
-    return divmod(total, 60 * 10000)
+    total = int(round(abs(float(value)) * 60 * 100))
+    degrees, hundredths = divmod(total, 60 * 100)
+    minutes, fraction = divmod(hundredths, 100)
+    return degrees, minutes, fraction
 
 
 def GPSRoaming_to_dict(zone_index, latitude, longitude, radius_m):
@@ -845,21 +848,13 @@ def GPSRoaming_to_dict(zone_index, latitude, longitude, radius_m):
     Build one GPSRoaming.CSV row.
 
     The CPS splits each coordinate into degrees, a direction flag, and two
-    minute columns ("Minute" and "Minute1"). This writes whole and decimal
-    minutes as "MM.mm" in the first column and the remaining fraction of a
-    minute, scaled to hundredths, in the second. Verify against a CPS export
-    with a manually entered point before relying on it.
+    minute columns: "Minute" holds the whole minutes and "Minute1" the
+    hundredths of a minute, each written as "NN.00". A point entered in CPS
+    1.06 as 47 36.50 N, 122 19.75 W exports as "36.00", "50.00", "19.00",
+    "75.00".
     """
-    lat_deg, lat_min = _degrees_minutes(latitude)
-    lon_deg, lon_min = _degrees_minutes(longitude)
-
-    def _split(total):
-        # total is in 1/10000 minute, so there are no float carry errors
-        first, second = divmod(total, 100)
-        return "{:05.2f}".format(first / 100), "{:05.2f}".format(float(second))
-
-    lat_m, lat_m1 = _split(lat_min)
-    lon_m, lon_m1 = _split(lon_min)
+    lat_deg, lat_m, lat_m1 = _degrees_minutes(latitude)
+    lon_deg, lon_m, lon_m1 = _degrees_minutes(longitude)
     return {
         "OnOff": "1",
         "Zone": str(zone_index),
@@ -867,10 +862,10 @@ def GPSRoaming_to_dict(zone_index, latitude, longitude, radius_m):
         "North or South": "0" if float(latitude) >= 0 else "1",
         "Longtitude Degree": str(lon_deg),
         "East or West": "0" if float(longitude) >= 0 else "1",
-        "Latitude Minute": lat_m,
-        "Latitude Minute1": lat_m1,
-        "Longtitude Minute": lon_m,
-        "Longtitude Minute1": lon_m1,
+        "Latitude Minute": "{:02d}.00".format(lat_m),
+        "Latitude Minute1": "{:02d}.00".format(lat_m1),
+        "Longtitude Minute": "{:02d}.00".format(lon_m),
+        "Longtitude Minute1": "{:02d}.00".format(lon_m1),
         "Radius(Meter)": str(int(radius_m)),
     }
 
@@ -947,7 +942,7 @@ def Codeplug_to_anytone_csv(
         mcp = cp.filter(ranges=model["frequency_range"])
         tg_fields = model["talkgroup"]
         with (radio_dir / model["talkgroup_filename"]).open("w", newline="") as f:
-            csvw = csv.DictWriter(f, tg_fields)
+            csvw = csv.DictWriter(f, tg_fields, quoting=csv.QUOTE_ALL)
             csvw.writeheader()
             for ix, tg in enumerate(
                 uniquify_contacts(mcp.contacts, ignore_timeslot=True)
@@ -963,7 +958,7 @@ def Codeplug_to_anytone_csv(
                 )
                 csvw.writerow(d)
         with (radio_dir / model["channel_filename"]).open("w", newline="") as f:
-            csvw = csv.DictWriter(f, tuple(model["channel"].keys()))
+            csvw = csv.DictWriter(f, tuple(model["channel"].keys()), quoting=csv.QUOTE_ALL)
             csvw.writeheader()
             for ix, channel in enumerate(mcp.channels):
                 d = model["channel"].copy()
@@ -974,14 +969,14 @@ def Codeplug_to_anytone_csv(
                     d[tx_cc_field] = str(channel.color_code)
                 csvw.writerow(d)
         with (radio_dir / model["zone_filename"]).open("w", newline="") as f:
-            csvw = csv.DictWriter(f, tuple(model["zone"].keys()))
+            csvw = csv.DictWriter(f, tuple(model["zone"].keys()), quoting=csv.QUOTE_ALL)
             csvw.writeheader()
             for ix, zone in enumerate(mcp.zones):
                 d = model["zone"].copy()
                 d.update(Zone_to_dict(ix, zone, model["expand_members"]))
                 csvw.writerow(d)
         with (radio_dir / model["scanlist_filename"]).open("w", newline="") as f:
-            csvw = csv.DictWriter(f, tuple(model["scanlist"].keys()))
+            csvw = csv.DictWriter(f, tuple(model["scanlist"].keys()), quoting=csv.QUOTE_ALL)
             csvw.writeheader()
             for ix, sl in enumerate(mcp.scanlists):
                 d = model["scanlist"].copy()
