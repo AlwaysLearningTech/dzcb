@@ -569,6 +569,36 @@ gps_roaming_fields = (
     "Radius(Meter)",
 )
 gps_roaming_filename = "GPSRoaming.CSV"
+# Digital (private call) contact lists, as exported by 578 CPS 1.21/1.22,
+# 878 CPS 4.00 and 890 CPS 1.05/1.06
+digital_contact_fields = (
+    "No.",
+    "Radio ID",
+    "Callsign",
+    "Name",
+    "City",
+    "State",
+    "Country",
+    "Remarks",
+    "Call Type",
+    "Call Alert",
+)
+nxdn_contact_fields = (
+    "RADIO_ID",
+    "CALLSIGN",
+    "FIRST_NAME",
+    "LAST_NAME",
+    "CITY",
+    "STATE",
+    "COUNTRY",
+    "Attr",
+    "TxForbid",
+    "Ring",
+)
+# CPS text fields hold 16 characters
+CONTACT_TEXT_LIMIT = 16
+
+
 # CPS always exports 32 rows. The 578 and 890 only use the first 16 and fill the
 # rest with 0xFF; the 878 uses all 32 and marks empty rows with zone 255.
 GPS_ROAMING_ROWS = 32
@@ -636,6 +666,7 @@ SUPPORTED_RADIOS = {
         zone_filename=zone_filename,
         talkgroup=talkgroup_fields_578_1_21,
         talkgroup_filename=talkgroup_filename_578_1_11,
+        digital_contacts_filename="DigitalContactList.CSV",
         gps_roaming=True,
         replace_field_names={
             "Through Mode": "Simplex",
@@ -654,6 +685,7 @@ SUPPORTED_RADIOS = {
         zone_filename=zone_filename,
         talkgroup=talkgroup_fields_578_1_22,
         talkgroup_filename=talkgroup_filename_578_1_11,
+        digital_contacts_filename="DigitalContactList.CSV",
         gps_roaming=True,
         gps_roaming_slots=16,
         tx_color_code_field="TXCC",
@@ -675,6 +707,7 @@ SUPPORTED_RADIOS = {
         zone_filename=zone_filename,
         talkgroup=talkgroup_fields_878_4_00,
         talkgroup_filename=talkgroup_filename,
+        digital_contacts_filename="DigitalContactList.CSV",
         gps_roaming=True,
         gps_roaming_empty_zone="255",
         tx_color_code_field="TxCC",
@@ -695,6 +728,8 @@ SUPPORTED_RADIOS = {
         zone_filename=zone_filename_890,
         talkgroup=talkgroup_fields_878_4_00,
         talkgroup_filename=talkgroup_filename_890,
+        digital_contacts_filename="DMRDigitalContactList.CSV",
+        nxdn_contacts_filename="NXDigitalContactList.CSV",
         gps_roaming=True,
         gps_roaming_slots=16,
         tx_color_code_field="txcc",
@@ -924,10 +959,72 @@ def write_gps_roaming(path, zones, gps_roaming, slots=GPS_ROAMING_ROWS, empty_zo
         csvw.writerows(rows)
 
 
+def _limit(value, limit=CONTACT_TEXT_LIMIT):
+    return (value or "")[:limit].rstrip()
+
+
+def write_digital_contacts(path, contacts):
+    """
+    Write a DMR private call contact list from dzcb.contacts.Contact.
+    """
+    with Path(path).open("w", newline="") as f:
+        csvw = csv.DictWriter(f, digital_contact_fields, quoting=csv.QUOTE_ALL)
+        csvw.writeheader()
+        for ix, contact in enumerate(contacts):
+            csvw.writerow(
+                {
+                    "No.": str(ix + 1),
+                    "Radio ID": str(contact.radio_id),
+                    "Callsign": _limit(contact.callsign),
+                    "Name": contact.short_name(CONTACT_TEXT_LIMIT),
+                    "City": _limit(contact.city),
+                    "State": _limit(contact.state),
+                    "Country": _limit(contact.country),
+                    "Remarks": "",
+                    "Call Type": "Private Call",
+                    "Call Alert": "None",
+                }
+            )
+
+
+def write_nxdn_contacts(path, contacts):
+    """
+    Write an NXDN contact list from dzcb.contacts.Contact.
+    """
+    with Path(path).open("w", newline="") as f:
+        csvw = csv.DictWriter(f, nxdn_contact_fields, quoting=csv.QUOTE_ALL)
+        csvw.writeheader()
+        for contact in contacts:
+            csvw.writerow(
+                {
+                    "RADIO_ID": str(contact.radio_id),
+                    "CALLSIGN": _limit(contact.callsign),
+                    "FIRST_NAME": _limit(contact.first_name),
+                    "LAST_NAME": _limit(contact.last_name),
+                    "CITY": _limit(contact.city),
+                    "STATE": _limit(contact.state),
+                    "COUNTRY": _limit(contact.country),
+                    "Attr": "0",
+                    "TxForbid": "0",
+                    "Ring": "0",
+                }
+            )
+
+
 def Codeplug_to_anytone_csv(
-    cp, output_dir, models=None, talkgroup_metadata=None, gps_roaming=None
+    cp,
+    output_dir,
+    models=None,
+    talkgroup_metadata=None,
+    gps_roaming=None,
+    digital_contacts=None,
+    nxdn_contacts=None,
 ):
     """
+    :param digital_contacts: sequence of dzcb.contacts.Contact written as the
+        DMR private call contact list for models that have one
+    :param nxdn_contacts: sequence of dzcb.contacts.Contact written as the
+        NXDN contact list for models that have one
     :param talkgroup_metadata: callable(Talkgroup) -> dict of extra talkgroup
         columns (City, State, Country, Remarks...) for models that have them
     :param gps_roaming: sequence of (zone_name, latitude, longitude, radius_m)
@@ -991,4 +1088,10 @@ def Codeplug_to_anytone_csv(
                 slots=model.get("gps_roaming_slots", GPS_ROAMING_ROWS),
                 empty_zone=model.get("gps_roaming_empty_zone", "0"),
             )
+        if digital_contacts and model.get("digital_contacts_filename"):
+            write_digital_contacts(
+                radio_dir / model["digital_contacts_filename"], digital_contacts
+            )
+        if nxdn_contacts and model.get("nxdn_contacts_filename"):
+            write_nxdn_contacts(radio_dir / model["nxdn_contacts_filename"], nxdn_contacts)
         logger.info("Wrote Anytone %s CSV files to '%s'", model_id, radio_dir)

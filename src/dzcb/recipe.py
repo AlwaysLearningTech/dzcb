@@ -13,6 +13,7 @@ import attr
 from dzcb import __version__
 import dzcb.anytone
 import dzcb.brandmeister
+import dzcb.contacts
 import dzcb.data
 import dzcb.farnsworth
 import dzcb.gb3gf
@@ -266,6 +267,12 @@ class CodeplugRecipe:
         talkgroup columns (newer CPS formats) using the Brandmeister talkgroup list.
     :param anytone_gps_roaming: if True, write GPSRoaming.CSV from proximity zones
         marked Roam=Yes (newer CPS formats).
+    :param digital_contacts_states: sequence of US states / Canadian provinces
+        (postal codes or names). When set, DMR and NXDN contact lists of the
+        RadioID users in those states are written for models that have them
+        (newer CPS formats; NXDN on the 890 only).
+    :param digital_contacts_fcc_names: if True (default), complete missing first
+        and last names of US contacts from the FCC amateur license database.
 
     :param output_dmrconfig: if True, target all default dmrconfig templates.
         Otherwise a sequence of Path to dmrconfig template conf files is expected.
@@ -331,6 +338,10 @@ class CodeplugRecipe:
         default=False, validator=required_bool, converter=bool
     )
     anytone_gps_roaming = attr.ib(default=False, validator=required_bool, converter=bool)
+    digital_contacts_states = attr.ib(default=None)
+    digital_contacts_fcc_names = attr.ib(
+        default=True, validator=required_bool, converter=bool
+    )
     merge_zones = attr.ib(default=False, validator=required_bool, converter=bool)
 
     # additional options
@@ -353,6 +364,7 @@ class CodeplugRecipe:
     _replacements = attr.ib(default=None, init=False)
     _scanlists = attr.ib(default=None, init=False)
     _gps_roaming = attr.ib(factory=list, init=False)
+    _digital_contacts = attr.ib(factory=dict, init=False)
     _codeplug = attr.ib(default=None, init=False)
     _codeplug_expanded = attr.ib(default=None, init=False)
 
@@ -598,7 +610,23 @@ class CodeplugRecipe:
                 else None
             ),
             gps_roaming=self._gps_roaming if self.anytone_gps_roaming else None,
+            digital_contacts=self.digital_contacts("dmr"),
+            nxdn_contacts=self.digital_contacts("nxdn"),
         )
+
+    def digital_contacts(self, kind):
+        """
+        RadioID contacts for digital_contacts_states, fetched once per build.
+        """
+        if not self.digital_contacts_states:
+            return None
+        if kind not in self._digital_contacts:
+            self._digital_contacts[kind] = dzcb.contacts.fetch_contacts(
+                kind,
+                tuple(self.digital_contacts_states),
+                fcc_names=self.digital_contacts_fcc_names,
+            )
+        return self._digital_contacts[kind]
 
     @staticmethod
     def _templates_from_default(user_sequence, default_dir, suffix):
