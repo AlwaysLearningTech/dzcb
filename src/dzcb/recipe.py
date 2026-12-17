@@ -268,6 +268,9 @@ class CodeplugRecipe:
         talkgroup columns (newer CPS formats) using the Brandmeister talkgroup list.
     :param anytone_gps_roaming: if True, write GPSRoaming.CSV from proximity zones
         marked Roam=Yes (newer CPS formats).
+    :param anytone_scanlist_keep: channel names that stay in an Anytone scan
+        list cut to the radio's 50 channels, in its last slots (e.g. a calling
+        channel at the end of a long zone).
     :param anytone_json_base: path to an 890 CPS 1.06 JSON export (the
         directory with the .LSTJ file). When set and the 890 is an Anytone
         output, a JSON codeplug is written to anytone_json/890_1_06: dzcb's
@@ -344,6 +347,7 @@ class CodeplugRecipe:
         default=False, validator=required_bool, converter=bool
     )
     anytone_gps_roaming = attr.ib(default=False, validator=required_bool, converter=bool)
+    anytone_scanlist_keep = attr.ib(factory=tuple, converter=tuple)
     anytone_json_base = attr.ib(
         default=None, validator=optional_str_or_Path, converter=maybe_path
     )
@@ -618,6 +622,7 @@ class CodeplugRecipe:
             gps_roaming=self._gps_roaming if self.anytone_gps_roaming else None,
             digital_contacts=self.digital_contacts("dmr"),
             nxdn_contacts=self.digital_contacts("nxdn"),
+            scanlist_keep=self.anytone_scanlist_keep,
         )
         if self.anytone_json_base:
             csv_dir = next(

@@ -851,14 +851,34 @@ def Zone_to_dict(index, zone, expand_members):
     return d
 
 
-def ScanList_to_dict(index, scanlist, expand_members):
+def scanlist_members(scanlist, keep=(), limit=SCANLIST_MAX):
+    """
+    The first `limit` channels of a scan list. Channels named in keep that
+    fall past the limit replace the last kept channels, in list order.
+    """
+    members = list(scanlist.unique_channels)
+    if len(members) <= limit:
+        return members
+    kept = members[:limit]
+    extra = [ch for ch in members[limit:] if ch.name in keep or ch.short_name in keep]
+    extra = extra[:limit]
+    if extra:
+        kept = kept[: limit - len(extra)] + extra
+    return kept
+
+
+def ScanList_to_dict(index, scanlist, expand_members, keep=()):
+    """
+    :param keep: channel names kept in the scan list even past the radio's
+        limit of SCANLIST_MAX channels (see scanlist_members)
+    """
     d = {
         "No.": str(index + 1),
         "Scan List Name": scanlist.name,
     }
     d.update(
         format_member_list(
-            members=scanlist.unique_channels[:SCANLIST_MAX],
+            members=scanlist_members(scanlist, keep),
             list_name="Scan Channel Member",
             expand_members=expand_members,
         )
@@ -1033,8 +1053,11 @@ def Codeplug_to_anytone_csv(
     gps_roaming=None,
     digital_contacts=None,
     nxdn_contacts=None,
+    scanlist_keep=(),
 ):
     """
+    :param scanlist_keep: channel names kept in scan lists cut to the radio's
+        50 channel limit, in the last slots
     :param digital_contacts: sequence of dzcb.contacts.Contact written as the
         DMR private call contact list for models that have one
     :param nxdn_contacts: sequence of dzcb.contacts.Contact written as the
@@ -1092,7 +1115,9 @@ def Codeplug_to_anytone_csv(
             csvw.writeheader()
             for ix, sl in enumerate(mcp.scanlists):
                 d = model["scanlist"].copy()
-                d.update(ScanList_to_dict(ix, sl, model["expand_members"]))
+                d.update(
+                    ScanList_to_dict(ix, sl, model["expand_members"], keep=scanlist_keep)
+                )
                 csvw.writerow(d)
         if gps_roaming and model.get("gps_roaming"):
             write_gps_roaming(

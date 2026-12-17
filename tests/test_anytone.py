@@ -5,6 +5,7 @@ Header strings below are copied from files exported by each CPS version.
 """
 import csv
 
+import attr
 import pytest
 
 import dzcb.anytone
@@ -270,3 +271,18 @@ def test_gps_roaming_caps_radius(complex_codeplug, tmp_path, caplog):
     rows = read_rows(tmp_path / "890_1_05" / "GPSRoaming.CSV")
     assert [r["Radius(Meter)"] for r in rows[:2]] == ["65535", "48280"]
     assert "exceeds the radio limit" in caplog.text
+
+
+def test_scanlist_keep_past_limit():
+    channels = [
+        dzcb.model.AnalogChannel(name="CH{:02d}".format(i), frequency=146.0 + i * 0.01)
+        for i in range(60)
+    ]
+    call = dzcb.model.AnalogChannel(name="2m-Call 146.520", frequency=146.52)
+    sl = dzcb.model.ScanList(name="Region", channels=channels + [call])
+    members = dzcb.anytone.scanlist_members(sl, keep=("2m-Call 146.520",))
+    assert len(members) == 50
+    assert members[-1] is call and members[48].name == "CH48"
+    # short lists are untouched; without keep the first 50 are kept
+    assert dzcb.anytone.scanlist_members(attr.evolve(sl, channels=channels[:10] + [call]), keep=("2m-Call 146.520",))[-1] is call
+    assert call not in dzcb.anytone.scanlist_members(sl)
