@@ -257,3 +257,16 @@ def test_gps_roaming_truncates_to_slots(complex_codeplug, tmp_path):
     )
     rows = read_rows(tmp_path / "578_1_22" / "GPSRoaming.CSV")
     assert sum(r["OnOff"] == "1" for r in rows) == 16
+
+
+def test_gps_roaming_caps_radius(complex_codeplug, tmp_path, caplog):
+    # 50 miles wraps to 14931 m in the radio's 16 bit field
+    dzcb.anytone.Codeplug_to_anytone_csv(
+        complex_codeplug,
+        tmp_path,
+        models=["890_1_05"],
+        gps_roaming=[("Z_A", 48.42, -122.33, 80467), ("Z_A", 47.6, -122.3, 48280)],
+    )
+    rows = read_rows(tmp_path / "890_1_05" / "GPSRoaming.CSV")
+    assert [r["Radius(Meter)"] for r in rows[:2]] == ["65535", "48280"]
+    assert "exceeds the radio limit" in caplog.text

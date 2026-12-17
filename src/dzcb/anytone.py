@@ -918,6 +918,9 @@ GPS_ROAMING_EMPTY = {
     "Longtitude Minute1": "00.00",
     "Radius(Meter)": "0",
 }
+# The radius is stored in 16 bits: CPS 1.06 imports 80467 m as 14931 m
+GPS_ROAMING_MAX_RADIUS = 65535
+
 # unused memory past the radio's last slot, as CPS exports it
 GPS_ROAMING_FILLER = {
     field: "255.00" if "Minute" in field else "255" for field in gps_roaming_fields
@@ -941,6 +944,14 @@ def write_gps_roaming(path, zones, gps_roaming, slots=GPS_ROAMING_ROWS, empty_zo
         if zone_name not in zone_index:
             logger.warning("GPS roaming: zone %r is not in the codeplug, skipping", zone_name)
             continue
+        if radius_m > GPS_ROAMING_MAX_RADIUS:
+            logger.warning(
+                "GPS roaming: zone %r radius %d m exceeds the radio limit of %d m, capping",
+                zone_name,
+                radius_m,
+                GPS_ROAMING_MAX_RADIUS,
+            )
+            radius_m = GPS_ROAMING_MAX_RADIUS
         rows.append(
             GPSRoaming_to_dict(zone_index[zone_name], latitude, longitude, radius_m)
         )
