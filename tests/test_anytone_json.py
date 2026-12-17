@@ -8,6 +8,7 @@ import json
 import pytest
 
 import dzcb.anytone
+import dzcb.contacts
 from dzcb import anytone_json
 from dzcb.anytone_json import read_json_records, write_json_records
 
@@ -308,3 +309,48 @@ def test_unknown_model(csv_dir, tmp_path):
     base = export(tmp_path / "base", "D168UV", "export.LSTJ", [{}])
     with pytest.raises(anytone_json.UnsupportedValue):
         anytone_json.csv_to_anytone_json(csv_dir, base, tmp_path / "out")
+
+
+def test_digital_contacts_in_json(complex_codeplug, base_dir, tmp_path):
+    people = [
+        dzcb.contacts.Contact(3100001, "KA7AAA", "Alice", "Anderson", "Bainbridge Island", "Washington", "United States"),
+    ]
+    dzcb.anytone.Codeplug_to_anytone_csv(complex_codeplug, tmp_path / "csv", models=["890_1_05"], digital_contacts=people)
+    out = anytone_json.csv_to_anytone_json(tmp_path / "csv" / "890_1_05", base_dir, tmp_path / "out")
+    assert read_json_records(out / "RxContacts.json") == [
+        {
+            "ID": "1", "Valid": "1", "Call_Type": "0", "Name": "Alice Anderson", "Reserved_Name": "",
+            "City": "Bainbridge Isla", "Reserved_City": "", "Code": "3100001", "Ring": "0",
+            "CallSign": "KA7AAA", "Reserved_CallSign": "", "Prov": "Washington", "Reserved_Prov": "",
+            "Country": "United States", "Reserved_Country": "", "Remarks": "", "Reserved_Remarks": "",
+            "MyFriend": "0",
+        }
+    ]
+    # contact lists are never kept as settings
+    anytone_json.extract_settings(out, tmp_path / "settings")
+    assert (tmp_path / "settings" / "D890UV" / "RxContacts.json").read_bytes() == b""
+
+
+def test_no_digital_contacts_in_578_json(complex_codeplug, tmp_path):
+    people = [dzcb.contacts.Contact(3100001, "KA7AAA", "Alice", "Anderson")]
+    dzcb.anytone.Codeplug_to_anytone_csv(complex_codeplug, tmp_path / "csv", models=["578_1_22"], digital_contacts=people)
+    base = export(tmp_path / "base", "D578UV", "export.LSTJ", [{}], KEYS_578)
+    out = anytone_json.csv_to_anytone_json(tmp_path / "csv" / "578_1_22", base, tmp_path / "out")
+    assert not (out / "RxContacts.json").exists()
+
+
+def test_878_layout(complex_codeplug, tmp_path):
+    dzcb.anytone.Codeplug_to_anytone_csv(
+        complex_codeplug,
+        tmp_path / "csv",
+        models=["878_4_00"],
+        gps_roaming=[("Z_A", 47 + 36.5 / 60, -(122 + 19.75 / 60), 48280)],
+    )
+    keys = tuple(k for k in KEYS_578 if k not in ("closure", "txcc"))
+    base = export(tmp_path / "base", "D878UV", "4_01-JSON.LSTJ", [{}], keys)
+    out = anytone_json.csv_to_anytone_json(tmp_path / "csv" / "878_4_00", base, tmp_path / "out")
+    assert all(tuple(c) == keys for c in read_json_records(out / "ChannelDadas.json"))
+    # only the points, no unused rows
+    assert [g["Radius"] for g in read_json_records(out / "STR_ZONE_BARS.json")] == ["48280"]
+    settings = read_json_records(out / "ScanList_ScanSetting.json")
+    assert not any(key in s for s in settings for key in anytone_json.SCAN_HOLD_KEYS)

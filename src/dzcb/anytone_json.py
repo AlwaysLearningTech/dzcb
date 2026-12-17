@@ -1,18 +1,18 @@
 """
 dzcb.anytone_json - Anytone CPS JSON codeplugs (CPS "Export JSON")
 
-CPS (890 1.06, 578 1.22) exports a codeplug as 75 to 91 JSON files plus an index (.LSTJ). The
+CPS (890 1.06, 578 1.22, 878 4.01 beta) exports a codeplug as 75 to 91 JSON files plus an index (.LSTJ). The
 files hold the radio's memory layout: enumerations are numbers, tones are
 table indexes, and channels, zones, scan lists and talkgroups refer to each
 other by 0-based position.
 
-This module translates an Anytone 890 or 578 CSV codeplug (as dzcb writes it,
+This module translates an Anytone 890, 578 or 878 CSV codeplug (as dzcb writes it,
 or as CPS exports it) into that JSON layout. Everything that isn't codeplug data
 (optional settings, keys, APRS, alert tones, ...) comes from a base JSON
 export of your own radio, copied unchanged, so a JSON codeplug carries the
 radio's settings along with dzcb's channels.
 
-Layouts were taken from 890 CPS 1.06 and 578 CPS 1.22 exports of the same
+Layouts were taken from 890 CPS 1.06, 578 CPS 1.22 and 878 CPS 4.01 exports of the same
 codeplug in CSV and JSON. The models share most tables; channel records differ
 in their fields and field order, which come from the VFO channels of the base
 export, and the rest is in MODELS. Values that export never showed (A+D channel types, inverted DCS,
@@ -39,6 +39,8 @@ SCANLIST_COUNTS_JSON = "ScanList_ChannelList2.json"
 SCANLIST_CHANNELS_JSON = "ScanList_ChannelList2_CH_Index.json"
 SCANLIST_ZONES_JSON = "ScanList_ChannelList2_Zone_Index.json"
 TALKGROUPS_JSON = "Contacts.json"
+# DMR private call contacts (the digital contact list)
+DIGITAL_CONTACTS_JSON = "RxContacts.json"
 GPS_ROAMING_JSON = "STR_ZONE_BARS.json"
 
 GENERATED = (
@@ -61,10 +63,12 @@ MODELS = {
     "D890UV": dict(
         talkgroups_csv="DMRTalkGroups.CSV",
         zones_csv="DMRZone.CSV",
+        digital_contacts_csv="DMRDigitalContactList.CSV",
         # members stored per scan list; unused slots are -1
         scanlist_slots=100,
         zone_keys=("ID", "Valid", "CurWorkCH", "CurWorkCH_Sub", "CH_Count", "ZoneName", "hide", "count"),
         gps_filler_radius="65535",
+        gps_filler_rows=16,
         raw_offsets=False,
         # dzcb CSV codeplugs to convert, first found wins, and the JSON output folder
         csv_models=("890_1_05", "890_1_03"),
@@ -73,15 +77,34 @@ MODELS = {
     "D578UV": dict(
         talkgroups_csv="ContactTalkGroups.CSV",
         zones_csv="Zone.CSV",
+        # 578 CPS 1.22 JSON has no contact table: import the contact CSV
+        digital_contacts_csv=None,
         scanlist_slots=50,
         zone_keys=("ID", "Valid", "CurWorkCH", "CurWorkCH_Sub", "CH_Count", "ZoneName", "hide"),
         # unused GPS roaming rows hold 0x01FEFFFF here
         gps_filler_radius="33488895",
+        gps_filler_rows=16,
         # 578 CPS writes the offset as the unrounded difference of the two
         # frequencies (0.599999999999994); same value, matched for byte-for-byte checks
         raw_offsets=True,
         csv_models=("578_1_22",),
         json_folder="578_1_22",
+    ),
+    # 878 CPS 4.01 (beta; 4.00 has no JSON)
+    "D878UV": dict(
+        talkgroups_csv="TalkGroups.CSV",
+        zones_csv="Zone.CSV",
+        digital_contacts_csv="DigitalContactList.CSV",
+        scanlist_slots=50,
+        zone_keys=("ID", "Valid", "CurWorkCH", "CurWorkCH_Sub", "CH_Count", "ZoneName", "hide"),
+        # only the points: no unused rows after them
+        gps_filler_radius="65535",
+        gps_filler_rows=0,
+        raw_offsets=True,
+        # no ScanDigiGroupHold, ScanDigiPriHold, ScanAnaHold in its scan list settings
+        scan_holds=False,
+        csv_models=("878_4_00",),
+        json_folder="878_4_01",
     ),
 }
 DEFAULT_MODEL = "D890UV"
@@ -301,7 +324,7 @@ def channel_to_json(row, template, talkgroup_index, scanlist_index, keys=CHANNEL
     repeater_slot = row.get("DMR MODE", "0") == "1"
     contact = _column(row, "Contact/Talk Group", "Contact/TG", default="")
     rx_cc = _column(row, "RX Color Code", "Rx Color Code")
-    tx_cc = _column(row, "TXCC", "txcc", default="") or rx_cc
+    tx_cc = _column(row, "TXCC", "txcc", "TxCC", default="") or rx_cc
     scanlist = row.get("Scan List", "None")
     record = dict(template)
     record.update(
@@ -377,6 +400,17 @@ def talkgroup_to_json(row):
     }
 
 
+# a contact's city holds one character less
+CONTACT_CITY_LIMIT = 15
+
+
+def digital_contact_to_json(row):
+    """One digital contact list CSV row -> one RxContacts.json record."""
+    record = talkgroup_to_json(row)
+    record["City"] = (row.get("City") or "")[:CONTACT_CITY_LIMIT].rstrip()
+    return record
+
+
 def _members(row, prefix):
     names = row[prefix].split("|") if row[prefix] else []
     rx = row[prefix + " RX Frequency"].split("|") if row[prefix] else []
@@ -409,7 +443,10 @@ def zones_to_json(zone_rows, channel_index, keys=MODELS[DEFAULT_MODEL]["zone_key
     return zones, members
 
 
-def scanlists_to_json(scan_rows, channel_index, slots=SCANLIST_SLOTS):
+SCAN_HOLD_KEYS = ("ScanDigiGroupHold", "ScanDigiPriHold", "ScanAnaHold")
+
+
+def scanlists_to_json(scan_rows, channel_index, slots=SCANLIST_SLOTS, holds=True):
     names, settings, counts, channels, zones = [], [], [], [], []
     for ix, row in enumerate(scan_rows):
         list_id = str(ix + 1)
@@ -444,6 +481,9 @@ def scanlists_to_json(scan_rows, channel_index, slots=SCANLIST_SLOTS):
                 "ScanAnaHold": "0",
             }
         )
+        if not holds:
+            for key in SCAN_HOLD_KEYS:
+                del settings[-1][key]
         counts.append({"ScanList_id": list_id, "CH_Count": str(len(member_ix))})
         padded = member_ix + [-1] * (slots - len(member_ix))
         channels.extend({"ScanList_id": list_id, "CH_Index": str(m)} for m in padded)
@@ -451,7 +491,7 @@ def scanlists_to_json(scan_rows, channel_index, slots=SCANLIST_SLOTS):
     return names, settings, counts, channels, zones
 
 
-def gps_roaming_to_json(rows, filler_radius=GPS_ROAMING_FILLER["Radius"]):
+def gps_roaming_to_json(rows, filler_radius=GPS_ROAMING_FILLER["Radius"], filler_rows=GPS_ROAMING_FILLER_ROWS):
     """GPSRoaming.CSV rows that are on -> STR_ZONE_BARS.json records."""
     points = []
     for row in rows:
@@ -473,7 +513,7 @@ def gps_roaming_to_json(rows, filler_radius=GPS_ROAMING_FILLER["Radius"]):
             }
         )
     filler = dict(GPS_ROAMING_FILLER, Radius=filler_radius)
-    return points + [dict(filler) for _ in range(GPS_ROAMING_FILLER_ROWS)]
+    return points + [dict(filler) for _ in range(filler_rows)]
 
 
 def _base_dirs(base_dir):
@@ -509,7 +549,9 @@ def csv_to_anytone_json(csv_dir, base_dir, output_dir):
     zone, scan list, talkgroup and GPS roaming tables are then replaced with
     the CSV codeplug's.
 
-    Contact lists stay CSV: import the digital contact CSVs in CPS as before.
+    The DMR digital contact list goes in the JSON when the CSV codeplug has
+    one and the model's JSON has a contact table (890, 878); the 578 and NXDN
+    contact lists stay CSV.
     """
     base_dirs = _base_dirs(base_dir)
     csv_dir, output_dir = Path(csv_dir), Path(output_dir)
@@ -548,12 +590,19 @@ def csv_to_anytone_json(csv_dir, base_dir, output_dir):
 
     zones, zone_members = zones_to_json(zone_rows, channel_index, model["zone_keys"])
     names, settings, counts, scan_channels, scan_zones = scanlists_to_json(
-        scan_rows, channel_index, model["scanlist_slots"]
+        scan_rows, channel_index, model["scanlist_slots"], model.get("scan_holds", True)
     )
+
+    contacts_csv = csv_dir / model["digital_contacts_csv"] if model["digital_contacts_csv"] else None
+    contacts = None
+    if contacts_csv is not None and contacts_csv.exists():
+        contacts = [digital_contact_to_json(r) for r in read_csv(contacts_csv)]
 
     gps_csv = csv_dir / "GPSRoaming.CSV"
     # without GPSRoaming.CSV (no roaming points) the table is all unused memory
-    gps = gps_roaming_to_json(read_csv(gps_csv) if gps_csv.exists() else [], model["gps_filler_radius"])
+    gps = gps_roaming_to_json(
+        read_csv(gps_csv) if gps_csv.exists() else [], model["gps_filler_radius"], model["gps_filler_rows"]
+    )
 
     # every table is built; now write: the base export, then dzcb's tables
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -571,15 +620,18 @@ def csv_to_anytone_json(csv_dir, base_dir, output_dir):
     write_json_records(output_dir / SCANLIST_CHANNELS_JSON, scan_channels)
     write_json_records(output_dir / SCANLIST_ZONES_JSON, scan_zones)
     write_json_records(output_dir / GPS_ROAMING_JSON, gps)
+    if contacts is not None:
+        write_json_records(output_dir / DIGITAL_CONTACTS_JSON, contacts)
     logger.info(
         "Wrote Anytone %s JSON codeplug to '%s': %d channels, %d zones, %d scan lists, "
-        "%d talkgroups; settings from '%s'",
+        "%d talkgroups, %d digital contacts; settings from '%s'",
         model_type,
         output_dir,
         len(channels),
         len(zones),
         len(names),
         len(talkgroup_rows),
+        len(contacts or ()),
         "', '".join(map(str, base_dirs)),
     )
     return output_dir
@@ -587,7 +639,7 @@ def csv_to_anytone_json(csv_dir, base_dir, output_dir):
 
 # Contact lists come from the build (dzcb.contacts), and hold other people's
 # names: never kept as settings
-CONTACT_FILES = ("PrivateContacts.json", "PrivateRxContacts.json")
+CONTACT_FILES = ("PrivateContacts.json", "PrivateRxContacts.json", DIGITAL_CONTACTS_JSON)
 # Settings files are small; a bigger file is probably a contact list
 SETTINGS_MAX_BYTES = 2 * 1024 * 1024
 

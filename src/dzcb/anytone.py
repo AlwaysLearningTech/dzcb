@@ -597,6 +597,8 @@ nxdn_contact_fields = (
 )
 # CPS text fields hold 16 characters
 CONTACT_TEXT_LIMIT = 16
+# except a DMR contact's city: 15 (890 CPS 1.06 and 878 CPS 4.01 JSON exports)
+CONTACT_CITY_LIMIT = 15
 
 
 # CPS always exports 32 rows. The 578 and 890 only use the first 16 and fill the
@@ -1011,7 +1013,7 @@ def write_digital_contacts(path, contacts):
                     "Radio ID": str(contact.radio_id),
                     "Callsign": _limit(contact.callsign),
                     "Name": contact.short_name(CONTACT_TEXT_LIMIT),
-                    "City": _limit(contact.city),
+                    "City": _limit(contact.city, CONTACT_CITY_LIMIT),
                     "State": _limit(contact.state),
                     "Country": _limit(contact.country),
                     "Remarks": "",

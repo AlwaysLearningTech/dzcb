@@ -169,26 +169,30 @@ def _clean(value):
 def read_fcc_names(fcc_zip, callsigns):
     """
     Return {callsign: (first, last)} from an FCC l_amat.zip for the given
-    callsigns, using only active licenses held by individuals.
+    callsigns, from licenses held by individuals: the active license, else
+    the newest expired or cancelled one (the name is still the holder's, and
+    RadioID keeps users whose licenses lapsed).
     """
     callsigns = set(callsigns)
     with zipfile.ZipFile(fcc_zip) as zf:
-        active = set()
+        status = {}
         with zf.open("HD.dat") as f:
             for line in io.TextIOWrapper(f, encoding="latin-1", newline=""):
                 fields = line.split("|")
                 if len(fields) <= HD_STATUS:
                     continue
-                if fields[HD_CALLSIGN] in callsigns and fields[HD_STATUS] == FCC_ACTIVE:
-                    active.add(fields[HD_USI])
-        names = {}
+                if fields[HD_CALLSIGN] in callsigns:
+                    status[fields[HD_USI]] = fields[HD_STATUS]
+        # callsign -> (active, usi, name): the best record wins
+        best = {}
         with zf.open("EN.dat") as f:
             for line in io.TextIOWrapper(f, encoding="latin-1", newline=""):
                 fields = line.split("|")
                 if len(fields) <= EN_APPLICANT_TYPE:
                     continue
+                usi = fields[EN_USI]
                 if (
-                    fields[EN_USI] in active
+                    usi in status
                     and fields[EN_CALLSIGN] in callsigns
                     and fields[EN_ENTITY_TYPE] == FCC_LICENSEE
                     and fields[EN_APPLICANT_TYPE] == FCC_INDIVIDUAL
@@ -196,8 +200,11 @@ def read_fcc_names(fcc_zip, callsigns):
                     last = _clean(fields[EN_LAST])
                     if fields[EN_SUFFIX].strip():
                         last = "{} {}".format(last, _clean(fields[EN_SUFFIX]))
-                    names[fields[EN_CALLSIGN]] = (_clean(fields[EN_FIRST]), last)
-    return names
+                    rank = (status[usi] == FCC_ACTIVE, int(usi) if usi.isdigit() else 0)
+                    callsign = fields[EN_CALLSIGN]
+                    if callsign not in best or rank > best[callsign][0]:
+                        best[callsign] = (rank, (_clean(fields[EN_FIRST]), last))
+    return {callsign: name for callsign, (_, name) in best.items()}
 
 
 def merge_fcc_names(contacts, fcc_names):
@@ -212,8 +219,11 @@ def merge_fcc_names(contacts, fcc_names):
         given = contact.first_name
         if last and not contact.last_name:
             words = given.lower().split()
-            if last.lower() in words:
-                # RadioID put the whole name, or the surname, in FIRST_NAME
+            if words == [last.lower()] and first:
+                # RadioID has only the surname, in FIRST_NAME: use the FCC's name
+                given = first
+            elif last.lower() in words:
+                # RadioID put the whole name in FIRST_NAME
                 last = ""
             elif len(words) > 1 and words[-1].rstrip(".") == last[0].lower():
                 # "Richard S" + "Smith": drop the initial the surname replaces

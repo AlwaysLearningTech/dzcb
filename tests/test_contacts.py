@@ -20,6 +20,8 @@ RADIO_ID,CALLSIGN,FIRST_NAME,LAST_NAME,CITY,STATE,COUNTRY
 3100005,KA7EEE,Eve,,Fresno,California,United States
 3100006,VA7FFF,Fran,,Victoria,British Columbia,Canada
 bad,KA7GGG,Gus,,Juneau,Alaska,United States
+3100008,KA7HHH,Hank Hill,,Billings,Montana,United States
+3100009,KA7III,Ivy,,Missoula,Montana,United States
 """
 
 
@@ -30,6 +32,10 @@ def fcc_zip(path):
         "HD|3|||KA7CCC|A|HA|",
         "HD|4|||KA7DDD|A|HA|",
         "HD|5|||KA7EEE|E|HA|",  # expired
+        "HD|8|||KA7HHH|A|HA|",
+        "HD|9|||KA7III|E|HA|",  # an older license, expired
+        "HD|11|||KA7III|C|HA|",  # the newest, cancelled
+        "HD|10|||KA7III|A|HA|",  # active: wins over newer ones
     ]
 
     def en(usi, call, first, last, suffix="", entity="L", applicant="I"):
@@ -44,6 +50,10 @@ def fcc_zip(path):
         en("3", "KA7CCC", "Carol", "Quinn"),
         en("4", "KA7DDD", "Dana", "Dunn"),
         en("5", "KA7EEE", "Eve", "Expired"),
+        en("8", "KA7HHH", "Hank", "Hill"),
+        en("9", "KA7III", "Ivy", "Older"),
+        en("11", "KA7III", "Ivy", "Cancelled"),
+        en("10", "KA7III", "Ivy", "Active"),
         en("1", "KA7AAA", "Contact", "Person", entity="CL"),  # not the licensee
     ]
     with zipfile.ZipFile(path, "w") as zf:
@@ -73,7 +83,10 @@ def test_read_radioid_skips_bad_ids(radioid):
 def test_fcc_names_active_individual_licensees(tmp_path, radioid):
     names = contacts.read_fcc_names(fcc_zip(tmp_path / "l_amat.zip"), {c.callsign for c in radioid})
     assert names["KA7AAA"] == ("Alice", "Anderson Jr")
-    assert "KA7EEE" not in names  # expired license
+    # no active license: the newest expired one still names the holder
+    assert names["KA7EEE"] == ("Eve", "Expired")
+    # an active license wins over newer expired or cancelled ones
+    assert names["KA7III"] == ("Ivy", "Active")
 
 
 def test_merge_fcc_names(tmp_path, radioid):
@@ -84,9 +97,11 @@ def test_merge_fcc_names(tmp_path, radioid):
     assert merged["KA7BBB"].name == "Bob Builder"
     # the initial the surname replaces is dropped
     assert merged["KA7CCC"].name == "Carol Quinn"
-    # RadioID already holds the surname: don't repeat it
-    assert merged["KA7DDD"].name == "Dunn"
-    assert merged["KA7EEE"].name == "Eve"
+    # RadioID has only the surname: the FCC's first and last name
+    assert merged["KA7DDD"].name == "Dana Dunn"
+    # RadioID already holds the whole name: don't repeat the surname
+    assert merged["KA7HHH"].name == "Hank Hill"
+    assert merged["KA7EEE"].name == "Eve Expired"
     assert merged["VA7FFF"].name == "Fran"
 
 
@@ -135,7 +150,7 @@ def test_fetch_contacts_uses_cache(tmp_path, monkeypatch):
 def test_anytone_contact_files(complex_codeplug, tmp_path, model_id, dmr_file, nxdn_file):
     people = [
         Contact(3100001, "KA7AAA", "Alice", "Anderson", "Seattle", "Washington", "United States"),
-        Contact(3100002, "KA7BBB", "Christopher", "Montgomery", "Portland", "Oregon", "United States"),
+        Contact(3100002, "KA7BBB", "Christopher", "Montgomery", "Bainbridge Island", "Washington", "United States"),
     ]
     dzcb.anytone.Codeplug_to_anytone_csv(
         complex_codeplug,
@@ -158,6 +173,8 @@ def test_anytone_contact_files(complex_codeplug, tmp_path, model_id, dmr_file, n
         assert [r["Name"] for r in rows] == ["Alice Anderson", "Christopher M"]
         assert rows[0]["No."] == "1" and rows[0]["Radio ID"] == "3100001"
         assert {r["Call Type"] for r in rows} == {"Private Call"}
+        # a contact's city holds 15 characters
+        assert rows[1]["City"] == "Bainbridge Isla"
     if nxdn_file:
         text = (radio_dir / nxdn_file).read_text()
         assert text.splitlines()[0] == (
