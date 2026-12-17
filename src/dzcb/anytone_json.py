@@ -702,7 +702,7 @@ def settings_bases(settings_dir):
     return bases
 
 
-def extract_settings(export_dir, settings_dir):
+def extract_settings(export_dir, settings_dir, keep_shared=False):
     """
     Keep the settings of a CPS JSON export in settings_dir, for use as the
     base of csv_to_anytone_json, shared across radio models: files identical
@@ -711,6 +711,10 @@ def extract_settings(export_dir, settings_dir):
     already there are kept, and the split is redone. Left out: the tables the
     build generates (except the VFO channels), contact lists, and any file
     over SETTINGS_MAX_BYTES.
+
+    With keep_shared, files already in settings_dir/common keep their shared
+    version rather than the export's: a radio joining the others (or with old
+    defaults) takes their settings.
 
     :return: names of this model's settings files
     """
@@ -728,6 +732,12 @@ def extract_settings(export_dir, settings_dir):
             files.update({n: p.read_bytes() for n, p in _settings_file_names(folder).items()})
         models[other] = files
     models[model_type] = _settings_files(export_dir)
+    if keep_shared:
+        shared = _settings_file_names(settings_dir / COMMON)
+        kept = sorted(n for n in models[model_type] if n in shared and n not in CONTACT_FILES)
+        for n in kept:
+            models[model_type][n] = shared[n].read_bytes()
+        logger.info("%s takes the shared version of %d files", model_type, len(kept))
 
     # shared: same bytes in every model (needs two models to compare)
     names = set.intersection(*(set(f) for f in models.values()))
@@ -781,12 +791,17 @@ def main(argv=None):
     )
     settings.add_argument("export_dir", help="a CPS JSON export (folder with a .LSTJ file)")
     settings.add_argument("settings_dir", help="settings folder: common/ plus a folder per model")
+    settings.add_argument(
+        "--keep-shared",
+        action="store_true",
+        help="files already shared in settings_dir/common keep their shared version, not the export's",
+    )
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO)
     if args.command == "build":
         csv_to_anytone_json(args.csv_dir, args.base_dir, args.output_dir)
     else:
-        extract_settings(args.export_dir, args.settings_dir)
+        extract_settings(args.export_dir, args.settings_dir, keep_shared=args.keep_shared)
 
 
 if __name__ == "__main__":

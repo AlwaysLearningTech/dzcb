@@ -354,3 +354,18 @@ def test_878_layout(complex_codeplug, tmp_path):
     assert [g["Radius"] for g in read_json_records(out / "STR_ZONE_BARS.json")] == ["48280"]
     settings = read_json_records(out / "ScanList_ScanSetting.json")
     assert not any(key in s for s in settings for key in anytone_json.SCAN_HOLD_KEYS)
+
+
+def test_settings_keep_shared(tmp_path):
+    settings = tmp_path / "settings"
+    anytone_json.extract_settings(export(tmp_path / "890", "D890UV", "1_06-JSON.LSTJ", [{"MicLevel": "3"}]), settings)
+    anytone_json.extract_settings(
+        export(tmp_path / "578", "D578UV", "export.LSTJ", [{"MicLevel": "2"}], KEYS_578), settings
+    )
+    e878 = export(tmp_path / "878", "D878UV", "4_01-JSON.LSTJ", [{"MicLevel": "1"}])
+    write_json_records(e878 / "ToneTip_A.json", [{"Freq": "3000", "Time": "100"}])
+    anytone_json.extract_settings(e878, settings, keep_shared=True)
+    # the 878's old tone gives way to the shared one; its own settings stay its own
+    assert sorted(p.name for p in (settings / "common").iterdir()) == ["ToneTip_A.json"]
+    assert read_json_records(settings / "common" / "ToneTip_A.json") == [{"Freq": "1200", "Time": "100"}]
+    assert read_json_records(settings / "D878UV" / "option.json") == [{"MicLevel": "1"}]
