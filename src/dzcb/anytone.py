@@ -899,6 +899,7 @@ def write_gps_roaming(path, zones, gps_roaming, slots=GPS_ROAMING_ROWS, empty_zo
     :param slots: roaming points the radio supports; later rows are 0xFF filler
     :param empty_zone: zone value CPS writes in unused slots
     """
+    # CPS numbers zones from 0: a point set to zone 1 in CPS 1.06 exports Zone "0"
     zone_index = {zone.name: ix for ix, zone in enumerate(zones)}
     rows = []
     for zone_name, latitude, longitude, radius_m in gps_roaming:
