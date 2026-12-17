@@ -176,3 +176,36 @@ def test_base_must_be_a_json_export(csv_dir, tmp_path):
     (tmp_path / "empty").mkdir()
     with pytest.raises(ValueError):
         anytone_json.csv_to_anytone_json(csv_dir, tmp_path / "empty", tmp_path / "out")
+
+
+def test_extract_settings(base_dir, tmp_path):
+    write_json_records(base_dir / "ChannelDadas.json", [{"ID": "1", "Name": "RB rpt"}] + VFOS)
+    write_json_records(base_dir / "zones.json", [{"ID": "1", "ZoneName": "R1"}])
+    write_json_records(base_dir / "PrivateContacts.json", [{"ID": "1", "Name": "Someone"}])
+    (base_dir / "Huge.json").write_bytes(b"[\r\n" + b"x" * (anytone_json.SETTINGS_MAX_BYTES + 1) + b"\r\n]\r\n")
+    dest = tmp_path / "settings"
+    dest.mkdir()
+    (dest / "stale.json").write_text("old")
+    written = anytone_json.extract_settings(base_dir, dest)
+    assert sorted(p.name for p in dest.iterdir()) == sorted(written)
+    assert set(written) == {"1_06-JSON.LSTJ", "option.json", "ChannelDadas.json", "PrivateContacts.json"}
+    assert read_json_records(dest / "ChannelDadas.json") == VFOS
+    assert read_json_records(dest / "PrivateContacts.json") == []
+    assert (dest / "option.json").read_bytes() == (base_dir / "option.json").read_bytes()
+
+
+def test_build_from_extracted_settings(csv_dir, base_dir, tmp_path):
+    settings = tmp_path / "settings"
+    anytone_json.extract_settings(base_dir, settings)
+    out = anytone_json.csv_to_anytone_json(csv_dir, settings, tmp_path / "out")
+    channels = read_json_records(out / "ChannelDadas.json")
+    assert channels[-2:] == VFOS
+    # template fields fall back to the defaults CPS wrote for a dzcb build
+    assert channels[0]["DisturFreq"] == anytone_json.CHANNEL_DEFAULTS["DisturFreq"]
+
+
+def test_no_gps_roaming_is_all_filler(csv_dir, base_dir, tmp_path):
+    (csv_dir / "GPSRoaming.CSV").unlink()
+    out = anytone_json.csv_to_anytone_json(csv_dir, base_dir, tmp_path / "out")
+    rows = read_json_records(out / "STR_ZONE_BARS.json")
+    assert rows == [anytone_json.GPS_ROAMING_FILLER] * anytone_json.GPS_ROAMING_FILLER_ROWS

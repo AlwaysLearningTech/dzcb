@@ -272,7 +272,8 @@ class CodeplugRecipe:
         list cut to the radio's 50 channels, in its last slots (e.g. a calling
         channel at the end of a long zone).
     :param anytone_json_base: path to an 890 CPS 1.06 JSON export (the
-        directory with the .LSTJ file). When set and the 890 is an Anytone
+        directory with the .LSTJ file), or the settings kept from one with
+        ``python -m dzcb.anytone_json settings``. When set and the 890 is an Anytone
         output, a JSON codeplug is written to anytone_json/890_1_06: dzcb's
         channels, zones, scan lists, talkgroups and GPS roaming, with every
         other setting copied from the base export.

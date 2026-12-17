@@ -449,7 +449,8 @@ def csv_to_anytone_json(csv_dir, base_dir, output_dir):
     names, settings, counts, scan_channels, scan_zones = scanlists_to_json(scan_rows, channel_index)
 
     gps_csv = csv_dir / "GPSRoaming.CSV"
-    gps = gps_roaming_to_json(read_csv(gps_csv)) if gps_csv.exists() else None
+    # without GPSRoaming.CSV (no roaming points) the table is all unused memory
+    gps = gps_roaming_to_json(read_csv(gps_csv) if gps_csv.exists() else [])
 
     # every table is built; now write: the base export, then dzcb's tables
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -465,8 +466,7 @@ def csv_to_anytone_json(csv_dir, base_dir, output_dir):
     write_json_records(output_dir / SCANLIST_COUNTS_JSON, counts)
     write_json_records(output_dir / SCANLIST_CHANNELS_JSON, scan_channels)
     write_json_records(output_dir / SCANLIST_ZONES_JSON, scan_zones)
-    if gps is not None:
-        write_json_records(output_dir / GPS_ROAMING_JSON, gps)
+    write_json_records(output_dir / GPS_ROAMING_JSON, gps)
     logger.info(
         "Wrote Anytone JSON codeplug to '%s': %d channels, %d zones, %d scan lists, "
         "%d talkgroups; settings from '%s'",
@@ -480,18 +480,73 @@ def csv_to_anytone_json(csv_dir, base_dir, output_dir):
     return output_dir
 
 
+# Contact lists come from the build (dzcb.contacts), and hold other people's
+# names: never kept as settings
+CONTACT_FILES = ("PrivateContacts.json", "PrivateRxContacts.json")
+# Settings files are small; a bigger file is probably a contact list
+SETTINGS_MAX_BYTES = 2 * 1024 * 1024
+
+
+def extract_settings(export_dir, settings_dir):
+    """
+    Copy the settings of a CPS JSON export into settings_dir, for use as the
+    base of csv_to_anytone_json. Left out: the tables the build generates
+    (except the VFO channels), contact lists, and any file over
+    SETTINGS_MAX_BYTES. Earlier JSON files in settings_dir are removed first.
+
+    :return: names of the files written
+    """
+    export_dir, settings_dir = Path(export_dir), Path(settings_dir)
+    if not list(export_dir.glob("*.LSTJ")):
+        raise ValueError("{} is not a CPS JSON export (no .LSTJ index)".format(export_dir))
+    settings_dir.mkdir(parents=True, exist_ok=True)
+    for old in settings_dir.iterdir():
+        if old.is_file() and old.suffix.lower() in (".json", ".lstj"):
+            old.unlink()
+    written = []
+    for path in sorted(export_dir.iterdir()):
+        if not path.is_file() or path.suffix.lower() not in (".json", ".lstj"):
+            continue
+        dest = settings_dir / path.name
+        if path.name == CHANNELS_JSON:
+            vfos = [c for c in read_json_records(path) if int(c.get("ID", 0)) >= VFO_FIRST_ID]
+            write_json_records(dest, vfos)
+        elif path.name in GENERATED:
+            continue
+        elif path.name in CONTACT_FILES:
+            write_json_records(dest, [])
+        elif path.stat().st_size > SETTINGS_MAX_BYTES:
+            logger.warning(
+                "%s is %d bytes, too big for a settings file (a contact list?); left out",
+                path.name,
+                path.stat().st_size,
+            )
+            continue
+        else:
+            shutil.copyfile(path, dest)
+        written.append(path.name)
+    logger.info("Wrote %d settings files from '%s' to '%s'", len(written), export_dir, settings_dir)
+    return written
+
+
 def main(argv=None):
     import argparse
 
-    parser = argparse.ArgumentParser(
-        description="Convert an Anytone 890 CSV codeplug to a CPS 1.06 JSON codeplug"
-    )
-    parser.add_argument("csv_dir", help="directory of 890 CSV files (Channel.CSV, DMRZone.CSV, ...)")
-    parser.add_argument("base_dir", help="a CPS 1.06 JSON export whose settings are kept")
-    parser.add_argument("output_dir")
+    parser = argparse.ArgumentParser(description="Anytone CPS 1.06 JSON codeplugs")
+    sub = parser.add_subparsers(dest="command", required=True)
+    build = sub.add_parser("build", help="convert an 890 CSV codeplug to a JSON codeplug")
+    build.add_argument("csv_dir", help="directory of 890 CSV files (Channel.CSV, DMRZone.CSV, ...)")
+    build.add_argument("base_dir", help="settings: a CPS JSON export, or the output of 'settings'")
+    build.add_argument("output_dir")
+    settings = sub.add_parser("settings", help="keep the settings of a CPS JSON export")
+    settings.add_argument("export_dir", help="a CPS JSON export (folder with a .LSTJ file)")
+    settings.add_argument("settings_dir")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO)
-    csv_to_anytone_json(args.csv_dir, args.base_dir, args.output_dir)
+    if args.command == "build":
+        csv_to_anytone_json(args.csv_dir, args.base_dir, args.output_dir)
+    else:
+        extract_settings(args.export_dir, args.settings_dir)
 
 
 if __name__ == "__main__":
