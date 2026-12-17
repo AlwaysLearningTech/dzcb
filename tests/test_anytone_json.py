@@ -2,6 +2,7 @@
 Anytone CPS 1.06 JSON codeplugs. Encodings were taken from 890 CPS 1.06
 exports of one codeplug in both CSV and JSON; the rows here are made up.
 """
+import csv
 import json
 
 import pytest
@@ -11,10 +12,16 @@ from dzcb import anytone_json
 from dzcb.anytone_json import read_json_records, write_json_records
 
 SETTINGS = [{"Beep": "0", "Work_Zone1": "3"}]
-VFOS = [
-    {"ID": "4001", "Name": "Channel VFO A", "RX_Fre": "430.125"},
-    {"ID": "4002", "Name": "Channel VFO B", "RX_Fre": "145.125"},
-]
+
+
+def vfo(channel_id, name, rx, keys=anytone_json.CHANNEL_KEYS):
+    """A VFO channel with every field of the model, as exports have them."""
+    record = {key: "0" for key in keys}
+    record.update({"ID": channel_id, "Name": name, "RX_Fre": rx})
+    return record
+
+
+VFOS = [vfo("4001", "Channel VFO A", "430.125"), vfo("4002", "Channel VFO B", "145.125")]
 
 
 @pytest.fixture
@@ -187,17 +194,22 @@ def test_extract_settings(base_dir, tmp_path):
     dest.mkdir()
     (dest / "stale.json").write_text("old")
     written = anytone_json.extract_settings(base_dir, dest)
-    assert sorted(p.name for p in dest.iterdir()) == sorted(written)
+    # one model: nothing to share yet, all in its folder (no machine.json: an 890)
+    assert sorted(p.name for p in dest.iterdir()) == ["D890UV"]
+    model = dest / "D890UV"
+    assert sorted(p.name for p in model.iterdir()) == sorted(written)
     assert set(written) == {"1_06-JSON.LSTJ", "option.json", "ChannelDadas.json", "PrivateContacts.json"}
-    assert read_json_records(dest / "ChannelDadas.json") == VFOS
-    assert read_json_records(dest / "PrivateContacts.json") == []
-    assert (dest / "option.json").read_bytes() == (base_dir / "option.json").read_bytes()
+    assert read_json_records(model / "ChannelDadas.json") == VFOS
+    assert read_json_records(model / "PrivateContacts.json") == []
+    assert (model / "option.json").read_bytes() == (base_dir / "option.json").read_bytes()
 
 
 def test_build_from_extracted_settings(csv_dir, base_dir, tmp_path):
     settings = tmp_path / "settings"
     anytone_json.extract_settings(base_dir, settings)
-    out = anytone_json.csv_to_anytone_json(csv_dir, settings, tmp_path / "out")
+    out = anytone_json.csv_to_anytone_json(
+        csv_dir, anytone_json.settings_bases(settings)["D890UV"], tmp_path / "out"
+    )
     channels = read_json_records(out / "ChannelDadas.json")
     assert channels[-2:] == VFOS
     # template fields fall back to the defaults CPS wrote for a dzcb build
@@ -209,3 +221,90 @@ def test_no_gps_roaming_is_all_filler(csv_dir, base_dir, tmp_path):
     out = anytone_json.csv_to_anytone_json(csv_dir, base_dir, tmp_path / "out")
     rows = read_json_records(out / "STR_ZONE_BARS.json")
     assert rows == [anytone_json.GPS_ROAMING_FILLER] * anytone_json.GPS_ROAMING_FILLER_ROWS
+
+
+# 578 CPS 1.22: channel fields in another order, with closure and txcc
+KEYS_578 = tuple(
+    k for k in anytone_json.CHANNEL_KEYS if k not in ("TXCC", "Rpga_Mdc", "compand") and not k.lower().startswith("nxdn")
+) + ("closure", "txcc")
+
+
+def export(folder, model_type, lstj, options, keys=anytone_json.CHANNEL_KEYS):
+    folder.mkdir(parents=True)
+    (folder / lstj).write_bytes(b"ChannelDadas.json\r\n")
+    write_json_records(folder / "machine.json", [{"id": "14", "type": model_type}])
+    write_json_records(folder / "option.json", options)
+    write_json_records(folder / "ToneTip_A.json", [{"Freq": "1200", "Time": "100"}])
+    write_json_records(folder / "ChannelDadas.json", [vfo("4001", "VFO A", "430.125", keys)])
+    write_json_records(folder / "zones.json", [{"ID": "1", "ZoneName": "R1"}])
+    return folder
+
+
+def test_settings_shared_across_models(tmp_path):
+    settings = tmp_path / "settings"
+    e890 = export(tmp_path / "890", "D890UV", "1_06-JSON.LSTJ", [{"MicLevel": "3"}])
+    e578 = export(tmp_path / "578", "D578UV", "export.LSTJ", [{"MicLevel": "2"}], KEYS_578)
+    anytone_json.extract_settings(e890, settings)
+    anytone_json.extract_settings(e578, settings)
+    assert sorted(p.name for p in (settings / "common").iterdir()) == ["ToneTip_A.json"]
+    for model, lstj in (("D890UV", "1_06-JSON.LSTJ"), ("D578UV", "export.LSTJ")):
+        assert sorted(p.name for p in (settings / model).iterdir()) == sorted(
+            [lstj, "machine.json", "option.json", "ChannelDadas.json"]
+        )
+    bases = anytone_json.settings_bases(settings)
+    assert bases == {m: [settings / "common", settings / m] for m in ("D578UV", "D890UV")}
+    # a new 890 export changes the shared file: it moves back to the model folders
+    write_json_records(e890 / "ToneTip_A.json", [{"Freq": "1000", "Time": "100"}])
+    anytone_json.extract_settings(e890, settings)
+    assert not (settings / "common").exists()
+    assert read_json_records(settings / "D578UV" / "ToneTip_A.json") == [{"Freq": "1200", "Time": "100"}]
+    assert read_json_records(settings / "D890UV" / "ToneTip_A.json") == [{"Freq": "1000", "Time": "100"}]
+
+
+def test_settings_from_old_single_folder(tmp_path):
+    """Settings of one export kept flat, as before the shared layout, move to their model folder."""
+    settings = export(tmp_path / "settings", "D890UV", "1_06-JSON.LSTJ", [{"MicLevel": "3"}])
+    (settings / "zones.json").unlink()
+    e578 = export(tmp_path / "578", "D578UV", "export.LSTJ", [{"MicLevel": "2"}], KEYS_578)
+    anytone_json.extract_settings(e578, settings)
+    assert sorted(p.name for p in settings.iterdir()) == ["D578UV", "D890UV", "common"]
+    assert read_json_records(settings / "D890UV" / "option.json") == [{"MicLevel": "3"}]
+
+
+@pytest.fixture
+def csv_dir_578(complex_codeplug, tmp_path):
+    dzcb.anytone.Codeplug_to_anytone_csv(
+        complex_codeplug,
+        tmp_path / "csv",
+        models=["578_1_22"],
+        gps_roaming=[("Z_A", 47 + 36.5 / 60, -(122 + 19.75 / 60), 48280)],
+    )
+    return tmp_path / "csv" / "578_1_22"
+
+
+def test_578_layout(csv_dir_578, tmp_path):
+    base = export(tmp_path / "base", "D578UV", "export.LSTJ", [{"MicLevel": "2"}], KEYS_578)
+    out = anytone_json.csv_to_anytone_json(csv_dir_578, base, tmp_path / "out")
+    channels = read_json_records(out / "ChannelDadas.json")
+    assert all(tuple(c) == KEYS_578 for c in channels)
+    rows = list(csv.DictReader((csv_dir_578 / "Channel.CSV").open(encoding="utf-8")))
+    for row, record in zip(rows, channels):
+        assert record["txcc"] == (row["TXCC"] or row["Rx Color Code"])
+        rx, tx = float(row["Receive Frequency"]), float(row["Transmit Frequency"])
+        if rx != tx:
+            # the unrounded difference, as 578 CPS writes it
+            assert record["Offset_Fre"] == "%.15g" % abs(tx - rx)
+    assert all(list(z) == list(anytone_json.MODELS["D578UV"]["zone_keys"]) for z in read_json_records(out / "zones.json"))
+    slots = read_json_records(out / "ScanList_ChannelList2_CH_Index.json")
+    assert len(slots) == 50 * len(read_json_records(out / "ScanList.json"))
+    settings = read_json_records(out / "ScanList_ScanSetting.json")
+    assert {(s["Scn_PriorityCh"], s["Scn_PriorityCH1"], s["Scn_PriorityCH2"]) for s in settings} == {("1", "1", "0")}
+    gps = read_json_records(out / "STR_ZONE_BARS.json")
+    assert gps[0]["Radius"] == "48280"
+    assert gps[-1]["Radius"] == "33488895"
+
+
+def test_unknown_model(csv_dir, tmp_path):
+    base = export(tmp_path / "base", "D168UV", "export.LSTJ", [{}])
+    with pytest.raises(anytone_json.UnsupportedValue):
+        anytone_json.csv_to_anytone_json(csv_dir, base, tmp_path / "out")

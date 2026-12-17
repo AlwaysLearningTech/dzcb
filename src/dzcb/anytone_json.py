@@ -1,19 +1,21 @@
 """
-dzcb.anytone_json - Anytone CPS JSON codeplugs (890 CPS 1.06 "Export JSON")
+dzcb.anytone_json - Anytone CPS JSON codeplugs (CPS "Export JSON")
 
-CPS 1.06 exports a codeplug as about 90 JSON files plus an index (.LSTJ). The
+CPS (890 1.06, 578 1.22) exports a codeplug as 75 to 91 JSON files plus an index (.LSTJ). The
 files hold the radio's memory layout: enumerations are numbers, tones are
 table indexes, and channels, zones, scan lists and talkgroups refer to each
 other by 0-based position.
 
-This module translates an Anytone 890 CSV codeplug (as dzcb writes it, or as
-CPS exports it) into that JSON layout. Everything that isn't codeplug data
+This module translates an Anytone 890 or 578 CSV codeplug (as dzcb writes it,
+or as CPS exports it) into that JSON layout. Everything that isn't codeplug data
 (optional settings, keys, APRS, alert tones, ...) comes from a base JSON
 export of your own radio, copied unchanged, so a JSON codeplug carries the
 radio's settings along with dzcb's channels.
 
-Layouts were taken from 890 CPS 1.06 exports of the same codeplug in CSV and
-JSON. Values that export never showed (A+D channel types, inverted DCS,
+Layouts were taken from 890 CPS 1.06 and 578 CPS 1.22 exports of the same
+codeplug in CSV and JSON. The models share most tables; channel records differ
+in their fields and field order, which come from the VFO channels of the base
+export, and the rest is in MODELS. Values that export never showed (A+D channel types, inverted DCS,
 priority scan channels, ...) raise UnsupportedValue rather than guessing.
 """
 from collections import Counter
@@ -52,10 +54,41 @@ GENERATED = (
     GPS_ROAMING_JSON,
 )
 
+MACHINE_JSON = "machine.json"
+
+# What differs between the models, keyed by machine.json "type"
+MODELS = {
+    "D890UV": dict(
+        talkgroups_csv="DMRTalkGroups.CSV",
+        zones_csv="DMRZone.CSV",
+        # members stored per scan list; unused slots are -1
+        scanlist_slots=100,
+        zone_keys=("ID", "Valid", "CurWorkCH", "CurWorkCH_Sub", "CH_Count", "ZoneName", "hide", "count"),
+        gps_filler_radius="65535",
+        raw_offsets=False,
+        # dzcb CSV codeplugs to convert, first found wins, and the JSON output folder
+        csv_models=("890_1_05", "890_1_03"),
+        json_folder="890_1_06",
+    ),
+    "D578UV": dict(
+        talkgroups_csv="ContactTalkGroups.CSV",
+        zones_csv="Zone.CSV",
+        scanlist_slots=50,
+        zone_keys=("ID", "Valid", "CurWorkCH", "CurWorkCH_Sub", "CH_Count", "ZoneName", "hide"),
+        # unused GPS roaming rows hold 0x01FEFFFF here
+        gps_filler_radius="33488895",
+        # 578 CPS writes the offset as the unrounded difference of the two
+        # frequencies (0.599999999999994); same value, matched for byte-for-byte checks
+        raw_offsets=True,
+        csv_models=("578_1_22",),
+        json_folder="578_1_22",
+    ),
+}
+DEFAULT_MODEL = "D890UV"
+
 # Channel IDs from here up are the VFOs, kept from the base export
 VFO_FIRST_ID = 4001
-# Members stored per scan list; unused slots are -1
-SCANLIST_SLOTS = 100
+SCANLIST_SLOTS = MODELS[DEFAULT_MODEL]["scanlist_slots"]
 # Scan list value of a channel without one
 NO_SCANLIST = "255"
 # The radius is 16 bits; CPS wraps larger values (80467 m -> 14931 m)
@@ -99,6 +132,9 @@ CALL_TYPE = {"Private Call": "0", "Group Call": "1", "All Call": "2"}
 CALL_ALERT = {"None": "0"}
 SCAN_MODE = {"Off": "0"}
 REVERT_CHANNEL = {"Selected": "0"}
+# Scan list priority channels, as the 578 1.22 export showed them
+PRIORITY_SELECT = {"Off": "0", "": "0", "Priority Channel Select1": "1"}
+PRIORITY_CHANNEL = {"Off": "0", "": "0", "Current Channel": "1"}
 
 # Channel fields dzcb doesn't set, as CPS 1.06 exported them for a dzcb build.
 # Used when the base export has no channels to take them from.
@@ -119,9 +155,10 @@ CHANNEL_DEFAULTS = {
     "compand": "0", "tx_talkalaes": "0", "BtRxState": "0", "idle_tx": "0",
     "nxdn_wn": "1", "NxdnRpga": "0", "nxdnSqCon": "0", "NxdnTxBusy": "0",
     "NxDnPttId": "0", "EnRan": "0", "DeRan": "0", "NxdnEncry": "0",
-    "NxdnGroupId": "255", "NxdnIdNum": "0", "NxdnStateNum": "0",
+    "NxdnGroupId": "255", "NxdnIdNum": "0", "NxdnStateNum": "0", "closure": "0",
 }
-# JSON key order of a channel record, as CPS writes it
+# JSON key order of an 890 channel record, as CPS writes it; used when the
+# base export has no channels to take the order from
 CHANNEL_KEYS = (
     "ID", "Valid", "RX_Fre", "Dup", "Offset_Fre", "Type", "Power", "WN", "Invert",
     "OVIE", "OacsuSet", "TalkAround", "Dec_Type", "Dec_CTCSS", "Dec_DCS",
@@ -145,7 +182,7 @@ CHANNEL_GENERATED = {
     "ID", "Valid", "RX_Fre", "Dup", "Offset_Fre", "Type", "Power", "WN", "OVIE",
     "Dec_Type", "Dec_CTCSS", "Dec_DCS", "Enc_Type", "Enc_CTCSS", "Enc_DCS",
     "Define_CTCSS", "Call_ID", "RepLock", "SQLCON", "ScanList", "CC", "Slot",
-    "Name", "simplex", "set_tdma_item_en", "TXCC",
+    "Name", "simplex", "set_tdma_item_en", "TXCC", "txcc",
 }
 
 
@@ -173,15 +210,17 @@ def read_json_records(path):
     return [json.loads(line) for line in text.splitlines() if line.strip().startswith("{")]
 
 
+def _records_bytes(records):
+    """Records as CPS writes them: one compact object per line; no records, no bytes."""
+    if not records:
+        return b""
+    lines = [json.dumps(r, ensure_ascii=False, separators=(",", ":")) for r in records]
+    return ("[" + NEWLINE + NEWLINE.join(lines) + NEWLINE + "]" + NEWLINE).encode(ENCODING)
+
+
 def write_json_records(path, records):
     """Write records the way CPS does; an empty table is an empty file."""
-    with Path(path).open("w", encoding=ENCODING, newline="") as f:
-        if not records:
-            return
-        f.write("[" + NEWLINE)
-        for record in records:
-            f.write(json.dumps(record, ensure_ascii=False, separators=(",", ":")) + NEWLINE)
-        f.write("]" + NEWLINE)
+    Path(path).write_bytes(_records_bytes(records))
 
 
 def read_csv(path):
@@ -220,6 +259,11 @@ def encode_tone(value, field):
     return "1", str(CTCSS_TONES.index(tone)), "0"
 
 
+def channel_keys(base_channels):
+    """The model's channel fields in CPS order, from any base channel (the VFOs are always there)."""
+    return tuple(base_channels[0]) if base_channels else CHANNEL_KEYS
+
+
 def channel_template(base_channels):
     """
     Values for the channel fields dzcb doesn't set: the most common value of
@@ -227,7 +271,7 @@ def channel_template(base_channels):
     """
     template = dict(CHANNEL_DEFAULTS)
     channels = [c for c in base_channels if int(c.get("ID", 0)) < VFO_FIRST_ID]
-    for key in CHANNEL_KEYS:
+    for key in channel_keys(base_channels):
         if key in CHANNEL_GENERATED:
             continue
         values = Counter(c[key] for c in channels if key in c)
@@ -236,15 +280,28 @@ def channel_template(base_channels):
     return template
 
 
-def channel_to_json(row, template, talkgroup_index, scanlist_index):
-    """One Channel.CSV row -> one ChannelDadas.json record."""
+def _column(row, *names, default=None):
+    """The first of names that row has: the models spell some CSV columns differently."""
+    for name in names:
+        if name in row:
+            return row[name]
+    if default is None:
+        raise KeyError(names[0])
+    return default
+
+
+def channel_to_json(row, template, talkgroup_index, scanlist_index, keys=CHANNEL_KEYS, raw_offsets=False):
+    """One Channel.CSV row -> one ChannelDadas.json record with the given keys."""
     rx = float(row["Receive Frequency"])
     tx = float(row["Transmit Frequency"])
     offset = round(tx - rx, 5)
+    offset_text = "%.15g" % abs(tx - rx) if raw_offsets else _mhz(abs(offset))
     dec_type, dec_ctcss, dec_dcs = encode_tone(row["CTCSS/DCS Decode"], "CTCSS/DCS Decode")
     enc_type, enc_ctcss, enc_dcs = encode_tone(row["CTCSS/DCS Encode"], "CTCSS/DCS Encode")
     repeater_slot = row.get("DMR MODE", "0") == "1"
-    contact = row.get("Contact/Talk Group", "")
+    contact = _column(row, "Contact/Talk Group", "Contact/TG", default="")
+    rx_cc = _column(row, "RX Color Code", "Rx Color Code")
+    tx_cc = _column(row, "TXCC", "txcc", default="") or rx_cc
     scanlist = row.get("Scan List", "None")
     record = dict(template)
     record.update(
@@ -253,7 +310,7 @@ def channel_to_json(row, template, talkgroup_index, scanlist_index):
             "Valid": "1",
             "RX_Fre": _mhz(rx),
             "Dup": "0" if offset == 0 else ("1" if offset > 0 else "2"),
-            "Offset_Fre": _mhz(rx) if offset == 0 else _mhz(abs(offset)),
+            "Offset_Fre": _mhz(rx) if offset == 0 else offset_text,
             "Type": _lookup(CHANNEL_TYPE, row["Channel Type"], "Channel Type"),
             "Power": _lookup(POWER, row["Transmit Power"], "Transmit Power"),
             "WN": _lookup(BANDWIDTH, row["Band Width"], "Band Width"),
@@ -273,15 +330,19 @@ def channel_to_json(row, template, talkgroup_index, scanlist_index):
                 if scanlist in ("", "None")
                 else str(_lookup(scanlist_index, scanlist, "Scan List"))
             ),
-            "CC": row["RX Color Code"],
+            "CC": rx_cc,
             "Slot": _lookup(SLOT, row["Slot"], "Slot"),
             "Name": row["Channel Name"],
             "simplex": "0" if repeater_slot else "1",
             "set_tdma_item_en": "1" if repeater_slot else "0",
-            "TXCC": row.get("txcc", row["RX Color Code"]),
+            "TXCC": tx_cc,
+            "txcc": tx_cc,
         }
     )
-    return {key: record[key] for key in CHANNEL_KEYS}
+    missing = [key for key in keys if key not in record]
+    if missing:
+        raise UnsupportedValue("channel fields with no known value: {}".format(", ".join(missing)))
+    return {key: record[key] for key in keys}
 
 
 # CPS keeps 16 characters of each text field and drops trailing spaces
@@ -326,15 +387,14 @@ def _channel_key(name, rx):
     return name, _mhz(rx) if rx else ""
 
 
-def zones_to_json(zone_rows, channel_index):
+def zones_to_json(zone_rows, channel_index, keys=MODELS[DEFAULT_MODEL]["zone_keys"]):
     zones, members = [], []
     for ix, row in enumerate(zone_rows):
         zone_id = str(ix + 1)
         member_ix = [channel_index[_channel_key(n, rx)] for n, rx in _members(row, "Zone Channel Member")]
         a = channel_index.get(_channel_key(row["A Channel"], row.get("A Channel RX Frequency")), 0)
         b = channel_index.get(_channel_key(row["B Channel"], row.get("B Channel RX Frequency")), 0)
-        zones.append(
-            {
+        zone = {
                 "ID": zone_id,
                 "Valid": "1",
                 "CurWorkCH": str(a),
@@ -344,33 +404,36 @@ def zones_to_json(zone_rows, channel_index):
                 "hide": (row.get("Zone Hide ") or row.get("Zone Hide") or "0").strip(),
                 "count": "0",
             }
-        )
+        zones.append({key: zone[key] for key in keys})
         members.extend({"zoneId": zone_id, "CH_Index": str(m)} for m in member_ix)
     return zones, members
 
 
-def scanlists_to_json(scan_rows, channel_index):
+def scanlists_to_json(scan_rows, channel_index, slots=SCANLIST_SLOTS):
     names, settings, counts, channels, zones = [], [], [], [], []
     for ix, row in enumerate(scan_rows):
         list_id = str(ix + 1)
         member_ix = [channel_index[_channel_key(n, rx)] for n, rx in _members(row, "Scan Channel Member")]
-        if len(member_ix) > SCANLIST_SLOTS:
+        if len(member_ix) > slots:
             raise UnsupportedValue(
                 "Scan list {!r} has {} channels; the radio holds {}".format(
-                    row["Scan List Name"], len(member_ix), SCANLIST_SLOTS
+                    row["Scan List Name"], len(member_ix), slots
                 )
             )
-        for field in ("Priority Channel Select", "Priority Channel 1", "Priority Channel 2"):
-            if row.get(field, "Off") not in ("", "Off"):
-                raise UnsupportedValue("{} {!r} has no known JSON encoding".format(field, row[field]))
         names.append({"ID": list_id, "Valid": "1", "Name": row["Scan List Name"], "Reserved_Name": ""})
         settings.append(
             {
                 "ScanList_id": list_id,
                 "Scn_Mode": _lookup(SCAN_MODE, row["Scan Mode"], "Scan Mode"),
-                "Scn_PriorityCh": "0",
-                "Scn_PriorityCH1": "0",
-                "Scn_PriorityCH2": "0",
+                "Scn_PriorityCh": _lookup(
+                    PRIORITY_SELECT, row.get("Priority Channel Select", "Off"), "Priority Channel Select"
+                ),
+                "Scn_PriorityCH1": _lookup(
+                    PRIORITY_CHANNEL, row.get("Priority Channel 1", "Off"), "Priority Channel 1"
+                ),
+                "Scn_PriorityCH2": _lookup(
+                    PRIORITY_CHANNEL, row.get("Priority Channel 2", "Off"), "Priority Channel 2"
+                ),
                 "Scn_RevertCh": _lookup(REVERT_CHANNEL, row["Revert Channel"], "Revert Channel"),
                 "Scn_LookBackTimeA": _tenths(row["Look Back Time A[s]"]),
                 "Scn_LookBackTimeB": _tenths(row["Look Back Time B[s]"]),
@@ -382,13 +445,13 @@ def scanlists_to_json(scan_rows, channel_index):
             }
         )
         counts.append({"ScanList_id": list_id, "CH_Count": str(len(member_ix))})
-        slots = member_ix + [-1] * (SCANLIST_SLOTS - len(member_ix))
-        channels.extend({"ScanList_id": list_id, "CH_Index": str(m)} for m in slots)
-        zones.extend({"ScanList_id": list_id, "Zone_Index": "0"} for _ in slots)
+        padded = member_ix + [-1] * (slots - len(member_ix))
+        channels.extend({"ScanList_id": list_id, "CH_Index": str(m)} for m in padded)
+        zones.extend({"ScanList_id": list_id, "Zone_Index": "0"} for _ in padded)
     return names, settings, counts, channels, zones
 
 
-def gps_roaming_to_json(rows):
+def gps_roaming_to_json(rows, filler_radius=GPS_ROAMING_FILLER["Radius"]):
     """GPSRoaming.CSV rows that are on -> STR_ZONE_BARS.json records."""
     points = []
     for row in rows:
@@ -409,30 +472,66 @@ def gps_roaming_to_json(rows):
                 "Radius": str(min(int(row["Radius(Meter)"]), GPS_ROAMING_MAX_RADIUS)),
             }
         )
-    return points + [dict(GPS_ROAMING_FILLER) for _ in range(GPS_ROAMING_FILLER_ROWS)]
+    filler = dict(GPS_ROAMING_FILLER, Radius=filler_radius)
+    return points + [dict(filler) for _ in range(GPS_ROAMING_FILLER_ROWS)]
+
+
+def _base_dirs(base_dir):
+    """A base is one folder, or several (shared settings first, then the model's)."""
+    if isinstance(base_dir, (str, Path)):
+        return [Path(base_dir)]
+    return [Path(d) for d in base_dir]
+
+
+def _base_file(base_dirs, name):
+    """The last base folder's copy of a file wins, as when they are copied in order."""
+    for d in reversed(base_dirs):
+        if (d / name).exists():
+            return d / name
+    return None
+
+
+def read_model(base_dir):
+    """The model type in a base export's machine.json, e.g. "D890UV"."""
+    path = _base_file(_base_dirs(base_dir), MACHINE_JSON)
+    if path is None:
+        return DEFAULT_MODEL
+    records = read_json_records(path)
+    return records[0]["type"] if records else DEFAULT_MODEL
 
 
 def csv_to_anytone_json(csv_dir, base_dir, output_dir):
     """
-    Write a CPS 1.06 JSON codeplug to output_dir from an 890 CSV codeplug in
-    csv_dir. Every file of the base JSON export in base_dir is copied first;
-    the channel, zone, scan list, talkgroup and GPS roaming tables are then
-    replaced with the CSV codeplug's.
+    Write a CPS JSON codeplug to output_dir from a CSV codeplug in csv_dir,
+    for the model in the base's machine.json. base_dir is a JSON export or
+    settings folder, or a list of them (shared settings first, then the
+    model's); every file is copied first, later folders winning. The channel,
+    zone, scan list, talkgroup and GPS roaming tables are then replaced with
+    the CSV codeplug's.
 
-    Contact lists stay CSV: import DMRDigitalContactList.CSV and
-    NXDigitalContactList.CSV in CPS as before.
+    Contact lists stay CSV: import the digital contact CSVs in CPS as before.
     """
-    csv_dir, base_dir, output_dir = Path(csv_dir), Path(base_dir), Path(output_dir)
-    if not list(base_dir.glob("*.LSTJ")):
-        raise ValueError("{} is not a CPS JSON export (no .LSTJ index)".format(base_dir))
+    base_dirs = _base_dirs(base_dir)
+    csv_dir, output_dir = Path(csv_dir), Path(output_dir)
+    if not any(list(d.glob("*.LSTJ")) for d in base_dirs):
+        raise ValueError("{} is not a CPS JSON export (no .LSTJ index)".format(", ".join(map(str, base_dirs))))
+    model_type = read_model(base_dirs)
+    try:
+        model = MODELS[model_type]
+    except KeyError:
+        raise UnsupportedValue(
+            "Model {!r} has no known JSON layout (known: {})".format(model_type, ", ".join(MODELS))
+        ) from None
 
-    base_channels = read_json_records(base_dir / CHANNELS_JSON) if (base_dir / CHANNELS_JSON).exists() else []
+    channels_path = _base_file(base_dirs, CHANNELS_JSON)
+    base_channels = read_json_records(channels_path) if channels_path else []
     vfos = [c for c in base_channels if int(c.get("ID", 0)) >= VFO_FIRST_ID]
     template = channel_template(base_channels)
+    keys = channel_keys(base_channels)
 
-    talkgroup_rows = read_csv(csv_dir / "DMRTalkGroups.CSV")
+    talkgroup_rows = read_csv(csv_dir / model["talkgroups_csv"])
     channel_rows = read_csv(csv_dir / "Channel.CSV")
-    zone_rows = read_csv(csv_dir / "DMRZone.CSV")
+    zone_rows = read_csv(csv_dir / model["zones_csv"])
     scan_rows = read_csv(csv_dir / "ScanList.CSV")
 
     talkgroup_index = {row["Name"]: ix for ix, row in enumerate(talkgroup_rows)}
@@ -443,20 +542,25 @@ def csv_to_anytone_json(csv_dir, base_dir, output_dir):
         if int(row["No."]) >= VFO_FIRST_ID:
             continue
         channel_index[_channel_key(row["Channel Name"], row["Receive Frequency"])] = ix
-        channels.append(channel_to_json(row, template, talkgroup_index, scanlist_index))
+        channels.append(
+            channel_to_json(row, template, talkgroup_index, scanlist_index, keys, model["raw_offsets"])
+        )
 
-    zones, zone_members = zones_to_json(zone_rows, channel_index)
-    names, settings, counts, scan_channels, scan_zones = scanlists_to_json(scan_rows, channel_index)
+    zones, zone_members = zones_to_json(zone_rows, channel_index, model["zone_keys"])
+    names, settings, counts, scan_channels, scan_zones = scanlists_to_json(
+        scan_rows, channel_index, model["scanlist_slots"]
+    )
 
     gps_csv = csv_dir / "GPSRoaming.CSV"
     # without GPSRoaming.CSV (no roaming points) the table is all unused memory
-    gps = gps_roaming_to_json(read_csv(gps_csv) if gps_csv.exists() else [])
+    gps = gps_roaming_to_json(read_csv(gps_csv) if gps_csv.exists() else [], model["gps_filler_radius"])
 
     # every table is built; now write: the base export, then dzcb's tables
     output_dir.mkdir(parents=True, exist_ok=True)
-    for path in base_dir.iterdir():
-        if path.is_file() and (path.suffix.lower() in (".json", ".lstj")):
-            shutil.copyfile(path, output_dir / path.name)
+    for d in base_dirs:
+        for path in d.iterdir():
+            if path.is_file() and (path.suffix.lower() in (".json", ".lstj")):
+                shutil.copyfile(path, output_dir / path.name)
     write_json_records(output_dir / CHANNELS_JSON, channels + vfos)
     write_json_records(output_dir / TALKGROUPS_JSON, [talkgroup_to_json(r) for r in talkgroup_rows])
     write_json_records(output_dir / ZONES_JSON, zones)
@@ -468,14 +572,15 @@ def csv_to_anytone_json(csv_dir, base_dir, output_dir):
     write_json_records(output_dir / SCANLIST_ZONES_JSON, scan_zones)
     write_json_records(output_dir / GPS_ROAMING_JSON, gps)
     logger.info(
-        "Wrote Anytone JSON codeplug to '%s': %d channels, %d zones, %d scan lists, "
+        "Wrote Anytone %s JSON codeplug to '%s': %d channels, %d zones, %d scan lists, "
         "%d talkgroups; settings from '%s'",
+        model_type,
         output_dir,
         len(channels),
         len(zones),
         len(names),
         len(talkgroup_rows),
-        base_dir,
+        "', '".join(map(str, base_dirs)),
     )
     return output_dir
 
@@ -487,46 +592,125 @@ CONTACT_FILES = ("PrivateContacts.json", "PrivateRxContacts.json")
 SETTINGS_MAX_BYTES = 2 * 1024 * 1024
 
 
-def extract_settings(export_dir, settings_dir):
-    """
-    Copy the settings of a CPS JSON export into settings_dir, for use as the
-    base of csv_to_anytone_json. Left out: the tables the build generates
-    (except the VFO channels), contact lists, and any file over
-    SETTINGS_MAX_BYTES. Earlier JSON files in settings_dir are removed first.
+COMMON = "common"
 
-    :return: names of the files written
+
+def _is_export(path):
+    return path.is_dir() and bool(list(path.glob("*.LSTJ")))
+
+
+def _settings_files(export_dir):
     """
-    export_dir, settings_dir = Path(export_dir), Path(settings_dir)
-    if not list(export_dir.glob("*.LSTJ")):
-        raise ValueError("{} is not a CPS JSON export (no .LSTJ index)".format(export_dir))
-    settings_dir.mkdir(parents=True, exist_ok=True)
-    for old in settings_dir.iterdir():
-        if old.is_file() and old.suffix.lower() in (".json", ".lstj"):
-            old.unlink()
-    written = []
+    The settings of a CPS JSON export as {name: bytes}. Left out: the tables
+    the build generates (except the VFO channels), contact lists, and any file
+    over SETTINGS_MAX_BYTES.
+    """
+    files = {}
     for path in sorted(export_dir.iterdir()):
         if not path.is_file() or path.suffix.lower() not in (".json", ".lstj"):
             continue
-        dest = settings_dir / path.name
         if path.name == CHANNELS_JSON:
             vfos = [c for c in read_json_records(path) if int(c.get("ID", 0)) >= VFO_FIRST_ID]
-            write_json_records(dest, vfos)
+            files[path.name] = _records_bytes(vfos)
         elif path.name in GENERATED:
             continue
         elif path.name in CONTACT_FILES:
-            write_json_records(dest, [])
+            files[path.name] = b""
         elif path.stat().st_size > SETTINGS_MAX_BYTES:
             logger.warning(
                 "%s is %d bytes, too big for a settings file (a contact list?); left out",
                 path.name,
                 path.stat().st_size,
             )
-            continue
         else:
-            shutil.copyfile(path, dest)
-        written.append(path.name)
-    logger.info("Wrote %d settings files from '%s' to '%s'", len(written), export_dir, settings_dir)
-    return written
+            files[path.name] = path.read_bytes()
+    return files
+
+
+def _settings_file_names(folder):
+    return {
+        p.name: p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in (".json", ".lstj")
+    } if folder.is_dir() else {}
+
+
+def settings_bases(settings_dir):
+    """
+    {model type: [folders]} for a settings folder: a single CPS JSON export
+    or settings folder, or the shared layout extract_settings writes (common/
+    plus one folder per model type), whose base is [common, model].
+    """
+    settings_dir = Path(settings_dir)
+    if _is_export(settings_dir):
+        return {read_model(settings_dir): [settings_dir]}
+    common = settings_dir / COMMON
+    bases = {}
+    for sub in sorted(settings_dir.iterdir()) if settings_dir.is_dir() else ():
+        if sub.name != COMMON and _is_export(sub):
+            bases[read_model([common, sub])] = [common, sub] if common.is_dir() else [sub]
+    return bases
+
+
+def extract_settings(export_dir, settings_dir):
+    """
+    Keep the settings of a CPS JSON export in settings_dir, for use as the
+    base of csv_to_anytone_json, shared across radio models: files identical
+    in every model's settings go in settings_dir/common, the rest in a folder
+    per model type (settings_dir/D890UV, ...). Settings of other models
+    already there are kept, and the split is redone. Left out: the tables the
+    build generates (except the VFO channels), contact lists, and any file
+    over SETTINGS_MAX_BYTES.
+
+    :return: names of this model's settings files
+    """
+    export_dir, settings_dir = Path(export_dir), Path(settings_dir)
+    if not _is_export(export_dir):
+        raise ValueError("{} is not a CPS JSON export (no .LSTJ index)".format(export_dir))
+    model_type = read_model(export_dir)
+    settings_dir.mkdir(parents=True, exist_ok=True)
+
+    # every model's full settings: what's there now, then this export
+    models = {}
+    for other, folders in settings_bases(settings_dir).items():
+        files = {}
+        for folder in folders:
+            files.update({n: p.read_bytes() for n, p in _settings_file_names(folder).items()})
+        models[other] = files
+    models[model_type] = _settings_files(export_dir)
+
+    # shared: same bytes in every model (needs two models to compare)
+    names = set.intersection(*(set(f) for f in models.values()))
+    common = {
+        n: models[model_type][n]
+        for n in names
+        if len(models) > 1 and len({f[n] for f in models.values()}) == 1
+    }
+
+    # rewrite: old layout files (top level, common, model folders) go first
+    for folder in [settings_dir, settings_dir / COMMON] + [settings_dir / m for m in models]:
+        for path in _settings_file_names(folder).values():
+            path.unlink()
+    if common:
+        (settings_dir / COMMON).mkdir(exist_ok=True)
+        for n, data in common.items():
+            (settings_dir / COMMON / n).write_bytes(data)
+    for other, files in models.items():
+        (settings_dir / other).mkdir(exist_ok=True)
+        for n, data in files.items():
+            if n not in common:
+                (settings_dir / other / n).write_bytes(data)
+    for folder in [settings_dir / COMMON] + [settings_dir / m for m in models]:
+        if folder.is_dir() and not any(folder.iterdir()):
+            folder.rmdir()
+    logger.info(
+        "Kept %d %s settings files from '%s' in '%s' (%d shared by %s)",
+        len(models[model_type]),
+        model_type,
+        export_dir,
+        settings_dir,
+        len(common),
+        ", ".join(sorted(models)),
+    )
+    return sorted(models[model_type])
 
 
 def main(argv=None):
@@ -535,12 +719,16 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Anytone CPS 1.06 JSON codeplugs")
     sub = parser.add_subparsers(dest="command", required=True)
     build = sub.add_parser("build", help="convert an 890 CSV codeplug to a JSON codeplug")
-    build.add_argument("csv_dir", help="directory of 890 CSV files (Channel.CSV, DMRZone.CSV, ...)")
-    build.add_argument("base_dir", help="settings: a CPS JSON export, or the output of 'settings'")
+    build.add_argument("csv_dir", help="directory of 890 or 578 CSV files (Channel.CSV, ...)")
+    build.add_argument(
+        "base_dir", nargs="+", help="settings: a CPS JSON export, or common/ and a model folder of 'settings'"
+    )
     build.add_argument("output_dir")
-    settings = sub.add_parser("settings", help="keep the settings of a CPS JSON export")
+    settings = sub.add_parser(
+        "settings", help="keep the settings of a CPS JSON export, shared with the other models'"
+    )
     settings.add_argument("export_dir", help="a CPS JSON export (folder with a .LSTJ file)")
-    settings.add_argument("settings_dir")
+    settings.add_argument("settings_dir", help="settings folder: common/ plus a folder per model")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO)
     if args.command == "build":

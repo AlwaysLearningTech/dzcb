@@ -271,12 +271,14 @@ class CodeplugRecipe:
     :param anytone_scanlist_keep: channel names that stay in an Anytone scan
         list cut to the radio's 50 channels, in its last slots (e.g. a calling
         channel at the end of a long zone).
-    :param anytone_json_base: path to an 890 CPS 1.06 JSON export (the
-        directory with the .LSTJ file), or the settings kept from one with
-        ``python -m dzcb.anytone_json settings``. When set and the 890 is an Anytone
-        output, a JSON codeplug is written to anytone_json/890_1_06: dzcb's
-        channels, zones, scan lists, talkgroups and GPS roaming, with every
-        other setting copied from the base export.
+    :param anytone_json_base: path to a CPS JSON export (the directory with
+        the .LSTJ file), or a settings folder kept from exports with
+        ``python -m dzcb.anytone_json settings`` (common/ plus a folder per
+        model). For each model it has settings for (890 CPS 1.06, 578 CPS
+        1.22) whose CSV codeplug is an Anytone output, a JSON codeplug is
+        written to anytone_json/<model>: dzcb's channels, zones, scan lists,
+        talkgroups and GPS roaming, with every other setting copied from the
+        settings.
     :param digital_contacts_states: sequence of US states / Canadian provinces
         (postal codes or names). When set, DMR and NXDN contact lists of the
         RadioID users in those states are written for models that have them
@@ -626,21 +628,35 @@ class CodeplugRecipe:
             scanlist_keep=self.anytone_scanlist_keep,
         )
         if self.anytone_json_base:
-            csv_dir = next(
-                (anytone_outdir / m for m in ("890_1_05", "890_1_03") if (anytone_outdir / m).is_dir()),
-                None,
-            )
-            if csv_dir is None:
+            bases = dzcb.anytone_json.settings_bases(self.anytone_json_base)
+            if not bases:
                 logger.warning(
-                    "anytone_json_base is set but the 890 isn't an Anytone output; "
-                    "no JSON codeplug written"
+                    "anytone_json_base %s holds no CPS JSON settings; no JSON codeplug written",
+                    self.anytone_json_base,
                 )
-                return
-            dzcb.anytone_json.csv_to_anytone_json(
-                csv_dir,
-                self.anytone_json_base,
-                append_dir_and_create(self.output_dir, "anytone_json", "890_1_06"),
-            )
+            for model_type, base in bases.items():
+                model = dzcb.anytone_json.MODELS.get(model_type)
+                if model is None:
+                    logger.warning("No JSON layout known for %s; no JSON codeplug written", model_type)
+                    continue
+                csv_dir = next(
+                    (anytone_outdir / m for m in model["csv_models"] if (anytone_outdir / m).is_dir()),
+                    None,
+                )
+                if csv_dir is None:
+                    logger.warning(
+                        "JSON settings for %s, but none of %s is an Anytone output; "
+                        "no %s JSON codeplug written",
+                        model_type,
+                        ", ".join(model["csv_models"]),
+                        model_type,
+                    )
+                    continue
+                dzcb.anytone_json.csv_to_anytone_json(
+                    csv_dir,
+                    base,
+                    append_dir_and_create(self.output_dir, "anytone_json", model["json_folder"]),
+                )
 
     def digital_contacts(self, kind):
         """
