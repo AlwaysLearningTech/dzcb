@@ -762,8 +762,11 @@ def Talkgroup_to_dict(index, talkgroup, metadata=None, fields=None):
         "Call Alert": NONE,
     }
     if metadata is not None:
+        # CPS keeps 16 characters of each text field
         d.update(
-            (k, v) for k, v in metadata(talkgroup).items() if fields is None or k in fields
+            (k, _limit(v))
+            for k, v in metadata(talkgroup).items()
+            if fields is None or k in fields
         )
     return d
 
