@@ -6,6 +6,7 @@ import csv
 import hashlib
 import json
 import logging
+import math
 from pathlib import Path
 import os
 import time
@@ -766,8 +767,70 @@ def gps_roaming_points(input_csv):
     return points
 
 
+# Anytone radios store a GPS roaming radius in 16 bits
+GPS_ROAMING_MAX_RADIUS = 65535
+
+
+def _cluster(points, k, iterations=20):
+    """
+    Split (lat, lon) points into k groups (k-means, farthest-point start).
+    Returns the group centers.
+    """
+    centers = [points[0]]
+    while len(centers) < k:
+        centers.append(
+            max(points, key=lambda p: min(geopy.distance.distance(p, c).m for c in centers))
+        )
+    for _ in range(iterations):
+        groups = [[] for _ in centers]
+        for p in points:
+            nearest = min(range(len(centers)), key=lambda i: geopy.distance.distance(p, centers[i]).m)
+            groups[nearest].append(p)
+        new = [
+            (sum(p[0] for p in g) / len(g), sum(p[1] for p in g) / len(g)) if g else c
+            for g, c in zip(groups, centers)
+        ]
+        if new == centers:
+            break
+        centers = new
+    return centers
+
+
+def zone_roaming_points(name, zone, repeaters, max_radius=GPS_ROAMING_MAX_RADIUS):
+    """
+    GPS roaming points (zone_name, lat, lon, radius_m) for one Roam=Yes zone.
+
+    A zone within max_radius gets one point at its center. A bigger zone gets
+    ceil(radius / max_radius) points of max_radius, centered on clusters of
+    the zone's own repeaters, so the circles cover where its repeaters are.
+    """
+    radius = zone_radius(zone)
+    radius_m = radius.meters if radius is not None else 0
+    lat, lon = zone_center(zone)
+    count = min(math.ceil(radius_m / max_radius), len(repeaters)) if max_radius else 1
+    if count <= 1:
+        return [(name, lat, lon, radius_m)]
+    # farthest-point start from the repeater nearest the center, so the
+    # result doesn't depend on the order of the repeaters
+    points = sorted(
+        ((float(r["Lat"]), float(r["Long"])) for r in repeaters),
+        key=lambda p: geopy.distance.distance(p, (lat, lon)).m,
+    )
+    return [
+        (name, round(c_lat, 4), round(c_lon, 4), max_radius)
+        for c_lat, c_lon in _cluster(points, count)
+    ]
+
+
 def zones_to_k7abd(
-    input_csv, output_dir, states=None, name_format=None, exports=None, leads=None
+    input_csv,
+    output_dir,
+    states=None,
+    name_format=None,
+    exports=None,
+    leads=None,
+    gps_roaming=None,
+    max_roaming_radius=GPS_ROAMING_MAX_RADIUS,
 ):
     """
     Write one K7ABD analog file per proximity zone.
@@ -779,6 +842,9 @@ def zones_to_k7abd(
     from website export CSV files in exports (or DZCB_REPEATERBOOK_EXPORTS).
 
     leads is a dict of zone name -> pins, from load_leads.
+
+    gps_roaming, if a list, gets the GPS roaming points of the Roam=Yes zones
+    (see zone_roaming_points) appended to it.
 
     :return: number of zones written; 0 when no RepeaterBook source is configured
     """
@@ -829,6 +895,10 @@ def zones_to_k7abd(
                     )
                 )
                 total_channels += 1
+        if gps_roaming is not None and is_truthy(zone.get(CSV_ROAM, "")):
+            gps_roaming.extend(
+                zone_roaming_points(name, zone, zone_repeaters, max_roaming_radius)
+            )
         logger.debug(
             "Generate '%s' k7abd zones (%s channels) to '%s'",
             name,

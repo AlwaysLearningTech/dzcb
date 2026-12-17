@@ -504,18 +504,15 @@ class CodeplugRecipe:
                 default_path=None,
                 cache_dir=self.input_dir,
             )
-            written = dzcb.repeaterbook.zones_to_k7abd(
+            dzcb.repeaterbook.zones_to_k7abd(
                 input_csv=zone_csv.splitlines(),
                 output_dir=self.cache_dir,
                 states=self.repeaterbook_states,
                 name_format=self.repeaterbook_name_format,
                 exports=self.repeaterbook_exports,
                 leads=self._repeaterbook_leads(),
+                gps_roaming=self._gps_roaming,
             )
-            if written:
-                self._gps_roaming.extend(
-                    dzcb.repeaterbook.gps_roaming_points(zone_csv.splitlines())
-                )
 
     def repeaterbook_routes(self):
         if not self.source_repeaterbook_routes or not self.repeaterbook_exports:
