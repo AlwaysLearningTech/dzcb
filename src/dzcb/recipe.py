@@ -283,7 +283,8 @@ class CodeplugRecipe:
         field for, as dicts: "set" holds channel CSV columns and values (e.g.
         {"APRS RX": "On", "Busy Lock/TX Permit": "Channel Free"}) for the
         channels matching "name" (a regular expression) and/or "frequency"
-        (RX MHz). Columns a model doesn't have are skipped; the JSON codeplugs
+        (RX MHz), on the models whose ids start with one of "models" (e.g.
+        ["890"]; all when absent). Columns a model doesn't have are skipped; the JSON codeplugs
         carry them too.
     :param digital_contacts_friends: callsigns marked as friends in the JSON
         codeplugs' digital contact lists.

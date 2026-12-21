@@ -1054,12 +1054,16 @@ DCS_CODE = re.compile(r"^D[0-7]{3}$")
 TONE_FIELDS = ("CTCSS/DCS Decode", "CTCSS/DCS Encode")
 
 
-def channel_override_matches(override, row):
+def channel_override_matches(override, row, model_id=None):
     """
     Whether a channel override applies to a channel CSV row: its "name"
     (a regular expression matched from the start of the channel name, case
-    ignored) and "frequency" (receive frequency in MHz), each when given.
+    ignored) and "frequency" (receive frequency in MHz), each when given, and
+    "models" (model id prefixes such as "890"; all models when absent).
     """
+    models = override.get("models")
+    if models and not (model_id and any(model_id.startswith(m) for m in models)):
+        return False
     name = override.get("name")
     if name and not re.match(name, row.get("Channel Name", ""), flags=re.IGNORECASE):
         return False
@@ -1069,7 +1073,7 @@ def channel_override_matches(override, row):
     return bool(name or frequency is not None)
 
 
-def apply_channel_overrides(row, overrides):
+def apply_channel_overrides(row, overrides, model_id=None):
     """
     Set CSV columns of a channel row from the overrides that match it. A
     column is found with case ignored, since the models spell some
@@ -1078,7 +1082,7 @@ def apply_channel_overrides(row, overrides):
     """
     columns = {k.lower(): k for k in row}
     for override in overrides:
-        if not channel_override_matches(override, row):
+        if not channel_override_matches(override, row, model_id):
             continue
         for column, value in override["set"].items():
             key = columns.get(column.lower())
@@ -1101,7 +1105,8 @@ def Codeplug_to_anytone_csv(
     """
     :param channel_overrides: sequence of dicts with "set", a dict of channel
         CSV columns and values (e.g. {"APRS RX": "On"}), applied to channels
-        matching "name" (a regular expression) and/or "frequency" (RX MHz)
+        matching "name" (a regular expression) and/or "frequency" (RX MHz),
+        on the models whose ids start with one of "models" (all when absent)
     :param scanlist_keep: channel names kept in scan lists cut to the radio's
         50 channel limit, in the last slots
     :param digital_contacts: sequence of dzcb.contacts.Contact written as the
@@ -1152,7 +1157,7 @@ def Codeplug_to_anytone_csv(
                     for field in TONE_FIELDS:
                         if DCS_CODE.match(d.get(field) or ""):
                             d[field] += model["dcs_suffix"]
-                apply_channel_overrides(d, channel_overrides)
+                apply_channel_overrides(d, channel_overrides, model_id)
                 csvw.writerow(d)
         with (radio_dir / model["zone_filename"]).open("w", newline="") as f:
             csvw = csv.DictWriter(f, tuple(model["zone"].keys()), quoting=csv.QUOTE_ALL)

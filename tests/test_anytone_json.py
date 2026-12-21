@@ -405,6 +405,10 @@ def test_channel_override_needs_a_match():
     assert dzcb.anytone.channel_override_matches({"name": "aprs", "set": {}}, row)
     assert not dzcb.anytone.channel_override_matches({"name": "APRS", "frequency": 144.8, "set": {}}, row)
     assert not dzcb.anytone.channel_override_matches({"set": {}}, row)
+    only_890 = {"name": "APRS", "models": ["890"], "set": {}}
+    assert dzcb.anytone.channel_override_matches(only_890, row, "890_1_05")
+    assert not dzcb.anytone.channel_override_matches(only_890, row, "878_4_00")
+    assert not dzcb.anytone.channel_override_matches(only_890, row)
 
 
 def test_890_dcs_suffix(complex_codeplug, tmp_path):
