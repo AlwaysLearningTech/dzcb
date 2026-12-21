@@ -613,6 +613,15 @@ FM_SLOTS = 100
 FM_NAME_LIMIT = 16
 
 
+AM_AIR_FILENAME = "AMAir.CSV"
+AM_ZONE_FILENAME = "AMZone.CSV"
+AM_NAME_LIMIT = 16
+# AM airband memories: the 578 has 100 and no zones, the 890 256 and zones
+AM_578 = dict(fields=("No.", "Frequency[MHz]", "Scan", "Name"), slots=100, zones=False)
+AM_890 = dict(fields=("No.", "Frequency[MHz]", "Name"), slots=256, zones=True)
+AM_ZONE_FIELDS = ("No.", "Zone Name", "Zone Channel Member", "A Channel", "Scan Channel ")
+
+
 SUPPORTED_RADIOS = {
     "578_1_11": dict(
         version="1.11",
@@ -699,6 +708,7 @@ SUPPORTED_RADIOS = {
         gps_roaming=True,
         gps_roaming_slots=16,
         fm_fields=FM_FIELDS,
+        am_airband=AM_578,
         tx_color_code_field="TXCC",
         replace_field_names={
             "Through Mode": "Simplex",
@@ -745,6 +755,7 @@ SUPPORTED_RADIOS = {
         gps_roaming=True,
         gps_roaming_slots=16,
         fm_fields=FM_FIELDS + ("Name",),
+        am_airband=AM_890,
         tx_color_code_field="txcc",
         # CPS 1.06 writes normal DCS codes as D023N
         dcs_suffix="N",
@@ -1095,6 +1106,75 @@ def write_fm_broadcast(path, stations, fields=FM_FIELDS):
             )
 
 
+def am_airband_plan(rows, slots=AM_890["slots"]):
+    """
+    Channels and zones of the AM airband receiver from rows of zone
+    memberships: dicts with "Zone", "Name", "Frequency" (MHz) and "Scan"
+    ("Yes"/"No", default "No": in the zone's scan list). A channel in several
+    zones is one memory; names identify channels, so a name may not be used
+    for two frequencies. Channels past the radio's slots are left out with a
+    warning, so list the least needed last. Returns (channels, zones): channels as
+    [(name, mhz, scan_anywhere)], zones as [(zone, [member ixs], [scan ixs])].
+    """
+    channels, index, zones, dropped = [], {}, {}, []
+    for row in rows:
+        name = (row.get("Name") or "").strip()
+        zone = (row.get("Zone") or "").strip()
+        mhz = float(row["Frequency"])
+        if not name or len(name) > AM_NAME_LIMIT:
+            raise ValueError("AM channel name {!r} must be 1-{} characters".format(name, AM_NAME_LIMIT))
+        if not (108.0 <= mhz <= 137.0 or 225.0 <= mhz <= 400.0):
+            raise ValueError("AM channel {!r} {} MHz is outside the airband".format(name, mhz))
+        scan = (row.get("Scan") or "No").strip().lower() in ("yes", "y", "1", "on", "add")
+        if name not in index and len(channels) >= slots:
+            dropped.append(name)
+            continue
+        if name in index:
+            ix = index[name]
+            if abs(channels[ix][1] - mhz) > 1e-6:
+                raise ValueError("AM channel name {!r} is used for {} and {} MHz".format(name, channels[ix][1], mhz))
+            channels[ix] = (name, mhz, channels[ix][2] or scan)
+        else:
+            index[name] = ix = len(channels)
+            channels.append((name, mhz, scan))
+        if zone:
+            members, scans = zones.setdefault(zone, ([], []))
+            if ix not in members:
+                members.append(ix)
+            if scan and ix not in scans:
+                scans.append(ix)
+    if dropped:
+        logger.warning(
+            "The radio holds %d AM channels; left out %d: %s", slots, len(dropped), ", ".join(dict.fromkeys(dropped))
+        )
+    return channels, [(z, m, sc) for z, (m, sc) in zones.items()]
+
+
+def write_am_airband(radio_dir, rows, am):
+    """AMAir.CSV (and AMZone.CSV where the model has AM zones) from am_airband_plan rows."""
+    channels, zones = am_airband_plan(rows, am["slots"])
+    with (Path(radio_dir) / AM_AIR_FILENAME).open("w", newline="") as f:
+        csvw = csv.DictWriter(f, am["fields"], quoting=csv.QUOTE_ALL, extrasaction="ignore")
+        csvw.writeheader()
+        for ix, (name, mhz, scan) in enumerate(channels, start=1):
+            csvw.writerow({"No.": str(ix), "Frequency[MHz]": "{:.4f}".format(mhz), "Scan": "1" if scan else "0", "Name": name})
+    if not am["zones"]:
+        return
+    with (Path(radio_dir) / AM_ZONE_FILENAME).open("w", newline="") as f:
+        csvw = csv.DictWriter(f, AM_ZONE_FIELDS, quoting=csv.QUOTE_ALL)
+        csvw.writeheader()
+        for ix, (zone, members, scans) in enumerate(zones, start=1):
+            csvw.writerow(
+                {
+                    "No.": str(ix),
+                    "Zone Name": zone,
+                    "Zone Channel Member": "|".join(channels[m][0] for m in members),
+                    "A Channel": channels[members[0]][0],
+                    "Scan Channel ": "|".join(channels[m][0] for m in scans),
+                }
+            )
+
+
 def channel_override_matches(override, row, model_id=None):
     """
     Whether a channel override applies to a channel CSV row: its "name"
@@ -1143,6 +1223,7 @@ def Codeplug_to_anytone_csv(
     scanlist_keep=(),
     channel_overrides=(),
     fm_broadcast=None,
+    am_airband=None,
 ):
     """
     :param channel_overrides: sequence of dicts with "set", a dict of channel
@@ -1151,6 +1232,9 @@ def Codeplug_to_anytone_csv(
         on the models whose ids start with one of "models" (all when absent)
     :param fm_broadcast: sequence of dicts ("Frequency", "Name", "Scan")
         written as the FM broadcast memories (FM.CSV) for models that have them
+    :param am_airband: sequence of dicts ("Zone", "Name", "Frequency",
+        "Scan"), the AM airband channels by zone (see am_airband_plan),
+        written for models with an airband receiver (578 without zones, 890)
     :param scanlist_keep: channel names kept in scan lists cut to the radio's
         50 channel limit, in the last slots
     :param digital_contacts: sequence of dzcb.contacts.Contact written as the
@@ -1227,6 +1311,8 @@ def Codeplug_to_anytone_csv(
                 slots=model.get("gps_roaming_slots", GPS_ROAMING_ROWS),
                 empty_zone=model.get("gps_roaming_empty_zone", "0"),
             )
+        if am_airband and model.get("am_airband"):
+            write_am_airband(radio_dir, am_airband, model["am_airband"])
         if fm_broadcast and model.get("fm_fields"):
             write_fm_broadcast(radio_dir / FM_FILENAME, fm_broadcast, model["fm_fields"])
         if digital_contacts and model.get("digital_contacts_filename"):

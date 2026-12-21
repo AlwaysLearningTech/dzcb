@@ -47,6 +47,14 @@ GPS_ROAMING_JSON = "STR_ZONE_BARS.json"
 FM_CSV = "FM.CSV"
 FM_JSON = "Fmdata.json"
 FM_VFO_FIRST_ID = 101
+# AM airband memories, zones and their member lists; replaced only when the
+# CSV codeplug has AMAir.CSV. The VFO follows the memories (578: 101, 890: 257).
+AM_AIR_CSV = "AMAir.CSV"
+AM_ZONE_CSV = "AMZone.CSV"
+AM_JSON = "Amdata.json"
+AM_ZONES_JSON = "AMZoneDatas.json"
+AM_ZONE_MEMBERS_JSON = "AmChannelList_CH_Index.json"
+AM_ZONE_SCAN_JSON = "AmChannelList_CH_Scan.json"
 
 GENERATED = (
     CHANNELS_JSON,
@@ -79,6 +87,7 @@ MODELS = {
         # codeplug; dzcb writes the CSV import form for every model.
         gps_filler_radius="65535",
         gps_filler_rows=16,
+        am_slots=256,
         raw_offsets=False,
         # dzcb CSV codeplugs to convert, first found wins, and the JSON output folder
         csv_models=("890_1_05", "890_1_03"),
@@ -93,6 +102,7 @@ MODELS = {
         zone_keys=("ID", "Valid", "CurWorkCH", "CurWorkCH_Sub", "CH_Count", "ZoneName", "hide"),
         gps_filler_radius="65535",
         gps_filler_rows=16,
+        am_slots=100,
         raw_offsets=False,
         csv_models=("578_1_22",),
         json_folder="578_1_22",
@@ -107,6 +117,7 @@ MODELS = {
         # only the points: no unused rows after them
         gps_filler_radius="65535",
         gps_filler_rows=0,
+        am_slots=None,
         raw_offsets=False,
         # no ScanDigiGroupHold, ScanDigiPriHold, ScanAnaHold in its scan list settings
         scan_holds=False,
@@ -555,6 +566,62 @@ def fm_to_json(rows, base_records=()):
     return records + [r for r in base_records if int(r.get("ID", 0)) >= FM_VFO_FIRST_ID]
 
 
+def am_to_json(air_rows, zone_rows, slots, base_records=()):
+    """
+    AMAir.CSV and AMZone.CSV rows -> Amdata, AMZoneDatas, CH_Index and
+    CH_Scan records. Zone members are channel names, so names must be unique.
+    The base's VFO record (ID above slots) is kept.
+    """
+    channels = []
+    index = {}
+    for row in air_rows:
+        if int(row["No."]) > slots:
+            continue
+        name = row["Name"].strip()
+        index.setdefault(name, len(channels))
+        channels.append(
+            {
+                "ID": str(int(row["No."])),
+                "Valid": "1",
+                "Scan": row["Scan"] if "Scan" in row else "0",
+                "RxFre": "{:g}".format(float(row["Frequency[MHz]"])),
+                "Name": name,
+            }
+        )
+    channels += [r for r in base_records if int(r.get("ID", 0)) > slots]
+
+    def ixs(value, field):
+        out = []
+        for name in filter(None, (n.strip() for n in (value or "").split("|"))):
+            try:
+                out.append(str(index[name]))
+            except KeyError:
+                raise UnsupportedValue("{} {!r} is not in {}".format(field, name, AM_AIR_CSV)) from None
+        return out
+
+    if zone_rows is None:
+        return channels, None, None, None
+    zones, members, scans = [], [], []
+    for row in zone_rows:
+        zone_id = str(int(row["No."]))
+        member_ixs = ixs(row["Zone Channel Member"], "AM zone member")
+        scan_ixs = ixs(_column(row, "Scan Channel ", "Scan Channel", default=""), "AM zone scan channel")
+        a = ixs(row["A Channel"], "AM zone A channel")
+        zones.append(
+            {
+                "ID": zone_id,
+                "Valid": "1",
+                "CurWorkCH": a[0] if a else (member_ixs[0] if member_ixs else "0"),
+                "ZoneName": row["Zone Name"],
+                "count": str(len(member_ixs)),
+                "count1": str(len(scan_ixs)),
+            }
+        )
+        members += [{"AMZone_ID": zone_id, "CH_Index": ix} for ix in member_ixs]
+        scans += [{"AMZone_ID": zone_id, "CH_Scan": ix} for ix in scan_ixs]
+    return channels, zones, members, scans
+
+
 def _base_dirs(base_dir):
     """A base is one folder, or several (shared settings first, then the model's)."""
     if isinstance(base_dir, (str, Path)):
@@ -651,6 +718,18 @@ def csv_to_anytone_json(csv_dir, base_dir, output_dir, friends=()):
         fm_base = _base_file(base_dirs, FM_JSON)
         fm = fm_to_json(read_csv(fm_csv), read_json_records(fm_base) if fm_base else ())
 
+    am_csv = csv_dir / AM_AIR_CSV
+    am = None
+    if am_csv.exists() and model.get("am_slots"):
+        am_base = _base_file(base_dirs, AM_JSON)
+        zone_csv = csv_dir / AM_ZONE_CSV
+        am = am_to_json(
+            read_csv(am_csv),
+            read_csv(zone_csv) if zone_csv.exists() else None,
+            model["am_slots"],
+            read_json_records(am_base) if am_base else (),
+        )
+
     # every table is built; now write: the base export, then dzcb's tables
     output_dir.mkdir(parents=True, exist_ok=True)
     for d in base_dirs:
@@ -671,6 +750,13 @@ def csv_to_anytone_json(csv_dir, base_dir, output_dir, friends=()):
         write_json_records(output_dir / DIGITAL_CONTACTS_JSON, contacts)
     if fm is not None:
         write_json_records(output_dir / FM_JSON, fm)
+    if am is not None:
+        channels_am, zones_am, members_am, scans_am = am
+        write_json_records(output_dir / AM_JSON, channels_am)
+        if zones_am is not None:
+            write_json_records(output_dir / AM_ZONES_JSON, zones_am)
+            write_json_records(output_dir / AM_ZONE_MEMBERS_JSON, members_am)
+            write_json_records(output_dir / AM_ZONE_SCAN_JSON, scans_am)
     logger.info(
         "Wrote Anytone %s JSON codeplug to '%s': %d channels, %d zones, %d scan lists, "
         "%d talkgroups, %d digital contacts; settings from '%s'",

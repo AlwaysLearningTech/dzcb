@@ -292,6 +292,12 @@ class CodeplugRecipe:
         ignored), written in order as the Anytone FM radio memories (FM.CSV, and
         Fmdata.json in the JSON codeplugs). Names appear on models with a name
         column (890). When unset the radios' FM memories are left alone.
+    :param anytone_am_airband: CSV file of AM airband channels by zone
+        (columns Zone, Name, Frequency in MHz, Scan "Yes"/"No"; a blank Zone
+        keeps a channel as a memory only; other columns are ignored), written
+        as the Anytone airband memories and zones (AMAir.CSV, AMZone.CSV, and
+        their JSON tables): 890 with zones, 578 memories only. Names must be
+        unique. When unset the radios' AM tables are left alone.
     :param digital_contacts_friends: callsigns marked as friends in the JSON
         codeplugs' digital contact lists.
     :param digital_contacts_states: sequence of US states / Canadian provinces
@@ -370,6 +376,7 @@ class CodeplugRecipe:
         default=None, validator=optional_str_or_Path, converter=maybe_path
     )
     anytone_channel_overrides = attr.ib(factory=tuple, converter=tuple)
+    anytone_am_airband = attr.ib(default=None, validator=optional_str_or_Path, converter=maybe_path)
     anytone_fm_broadcast = attr.ib(default=None, validator=optional_str_or_Path, converter=maybe_path)
     digital_contacts_friends = attr.ib(factory=tuple, converter=tuple)
     digital_contacts_states = attr.ib(default=None)
@@ -622,11 +629,13 @@ class CodeplugRecipe:
         self.build_codeplug()
         self.expand_codeplug()
 
-    def _fm_broadcast(self):
-        if self.anytone_fm_broadcast is None:
+    @staticmethod
+    def _read_rows(path, required):
+        """Rows of a CSV input with a value in the required column, or None without a path."""
+        if path is None:
             return None
-        with Path(self.anytone_fm_broadcast).open(newline="", encoding="utf-8-sig") as f:
-            return [row for row in csv.DictReader(f) if (row.get("Frequency") or "").strip()]
+        with Path(path).open(newline="", encoding="utf-8-sig") as f:
+            return [row for row in csv.DictReader(f) if (row.get(required) or "").strip()]
 
     def anytone(self):
         if not self.output_anytone:
@@ -651,7 +660,8 @@ class CodeplugRecipe:
             nxdn_contacts=self.digital_contacts("nxdn"),
             scanlist_keep=self.anytone_scanlist_keep,
             channel_overrides=self.anytone_channel_overrides,
-            fm_broadcast=self._fm_broadcast(),
+            fm_broadcast=self._read_rows(self.anytone_fm_broadcast, "Frequency"),
+            am_airband=self._read_rows(self.anytone_am_airband, "Frequency"),
         )
         if self.anytone_json_base:
             bases = dzcb.anytone_json.settings_bases(self.anytone_json_base)

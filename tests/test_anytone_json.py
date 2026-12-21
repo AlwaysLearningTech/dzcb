@@ -470,3 +470,53 @@ def test_fm_to_json_keeps_vfo():
         {"ID": "2", "Valid": "1", "Scan": "0", "RxFre": "108"},
         {"ID": "101", "Valid": "1", "Scan": "0", "RxFre": "108"},
     ]
+
+
+AM_ROWS = [
+    {"Zone": "Emergency", "Name": "Guard VHF 121.5", "Frequency": "121.5", "Scan": "Yes"},
+    {"Zone": "Emergency", "Name": "Guard UHF 243.0", "Frequency": "243", "Scan": "Yes"},
+    {"Zone": "KSEA", "Name": "SEA Tower", "Frequency": "119.9", "Scan": "No"},
+    {"Zone": "KSEA", "Name": "Guard VHF 121.5", "Frequency": "121.5", "Scan": "Yes"},
+    {"Zone": "", "Name": "ARINC", "Frequency": "131.8", "Scan": "No"},
+]
+
+
+def test_am_airband_csv_and_json(complex_codeplug, tmp_path):
+    dzcb.anytone.Codeplug_to_anytone_csv(
+        complex_codeplug, tmp_path, models=["890_1_05", "578_1_22", "878_4_00"], am_airband=AM_ROWS
+    )
+    d890 = tmp_path / "890_1_05"
+    air = list(csv.DictReader((d890 / "AMAir.CSV").open(encoding="utf-8")))
+    assert [(r["No."], r["Frequency[MHz]"], r["Name"]) for r in air] == [
+        ("1", "121.5000", "Guard VHF 121.5"),
+        ("2", "243.0000", "Guard UHF 243.0"),
+        ("3", "119.9000", "SEA Tower"),
+        ("4", "131.8000", "ARINC"),
+    ]
+    zones = list(csv.DictReader((d890 / "AMZone.CSV").open(encoding="utf-8")))
+    assert [(z["Zone Name"], z["Zone Channel Member"], z["A Channel"], z["Scan Channel "]) for z in zones] == [
+        ("Emergency", "Guard VHF 121.5|Guard UHF 243.0", "Guard VHF 121.5", "Guard VHF 121.5|Guard UHF 243.0"),
+        ("KSEA", "SEA Tower|Guard VHF 121.5", "SEA Tower", "Guard VHF 121.5"),
+    ]
+    air578 = list(csv.DictReader((tmp_path / "578_1_22" / "AMAir.CSV").open(encoding="utf-8")))
+    assert [r["Scan"] for r in air578] == ["1", "1", "0", "0"]
+    assert not (tmp_path / "578_1_22" / "AMZone.CSV").exists()
+    assert not (tmp_path / "878_4_00" / "AMAir.CSV").exists()
+
+    vfo = [{"ID": "257", "Valid": "1", "Scan": "0", "RxFre": "108", "Name": "VFO"}]
+    channels, zone_json, members, scans = dzcb.anytone_json.am_to_json(air, zones, 256, vfo)
+    assert [c["Name"] for c in channels] == ["Guard VHF 121.5", "Guard UHF 243.0", "SEA Tower", "ARINC", "VFO"]
+    assert zone_json[1] == {"ID": "2", "Valid": "1", "CurWorkCH": "2", "ZoneName": "KSEA", "count": "2", "count1": "1"}
+    assert [(m["AMZone_ID"], m["CH_Index"]) for m in members] == [("1", "0"), ("1", "1"), ("2", "2"), ("2", "0")]
+    assert [(m["AMZone_ID"], m["CH_Scan"]) for m in scans] == [("1", "0"), ("1", "1"), ("2", "0")]
+
+
+def test_am_airband_rules():
+    with pytest.raises(ValueError):
+        dzcb.anytone.am_airband_plan([{"Zone": "", "Name": "X", "Frequency": "121.5"}, {"Zone": "", "Name": "X", "Frequency": "122.5"}])
+    with pytest.raises(ValueError):
+        dzcb.anytone.am_airband_plan([{"Zone": "", "Name": "Too low", "Frequency": "88.5"}])
+    channels, _ = dzcb.anytone.am_airband_plan(
+        [{"Zone": "", "Name": str(n), "Frequency": "121.5"} for n in range(3)], slots=2
+    )
+    assert [c[0] for c in channels] == ["0", "1"]
