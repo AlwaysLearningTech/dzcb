@@ -41,6 +41,8 @@ SCANLIST_ZONES_JSON = "ScanList_ChannelList2_Zone_Index.json"
 TALKGROUPS_JSON = "Contacts.json"
 # DMR private call contacts (the digital contact list)
 DIGITAL_CONTACTS_JSON = "RxContacts.json"
+# NXDN private call contacts (890), filled once the NXDN contact CSV is imported
+NXDN_CONTACTS_JSON = "PrivateRxContacts.json"
 GPS_ROAMING_JSON = "STR_ZONE_BARS.json"
 # FM broadcast memories; replaced only when the CSV codeplug has FM.CSV, so
 # it stays a setting otherwise. No name field: names are CSV only.
@@ -77,6 +79,7 @@ MODELS = {
         talkgroups_csv="DMRTalkGroups.CSV",
         zones_csv="DMRZone.CSV",
         digital_contacts_csv="DMRDigitalContactList.CSV",
+        nxdn_contacts_csv="NXDigitalContactList.CSV",
         # members stored per scan list; unused slots are -1
         scanlist_slots=100,
         zone_keys=("ID", "Valid", "CurWorkCH", "CurWorkCH_Sub", "CH_Count", "ZoneName", "hide", "count"),
@@ -446,6 +449,24 @@ def digital_contact_to_json(row, friends=()):
     return record
 
 
+def nxdn_contact_to_json(ix, row):
+    """One NXDigitalContactList.CSV row -> one PrivateRxContacts.json record (the last name goes in Remarks, as CPS stores it)."""
+    return {
+        "ID": str(ix),
+        "Valid": "1",
+        "Code": str(int(row["RADIO_ID"])),
+        "Attr": row.get("Attr") or "0",
+        "TxForbid": row.get("TxForbid") or "0",
+        "name": (row.get("FIRST_NAME") or "").strip(),
+        "Ring": row.get("Ring") or "0",
+        "City": (row.get("CITY") or "").strip(),
+        "CallSign": (row.get("CALLSIGN") or "").strip(),
+        "Prov": (row.get("STATE") or "").strip(),
+        "Country": (row.get("COUNTRY") or "").strip(),
+        "Remarks": (row.get("LAST_NAME") or "").strip(),
+    }
+
+
 def _members(row, prefix):
     names = row[prefix].split("|") if row[prefix] else []
     rx = row[prefix + " RX Frequency"].split("|") if row[prefix] else []
@@ -656,8 +677,8 @@ def csv_to_anytone_json(csv_dir, base_dir, output_dir, friends=()):
     the CSV codeplug's.
 
     The DMR digital contact list goes in the JSON when the CSV codeplug has
-    one and the model's JSON has a contact table (890, 878); the 578 and NXDN
-    contact lists stay CSV. Contacts whose callsign is in friends are
+    one and the model's JSON has a contact table (890, 878), and so does the
+    890's NXDN list; the 578's stays CSV. Contacts whose callsign is in friends are
     marked as friends.
     """
     base_dirs = _base_dirs(base_dir)
@@ -706,6 +727,11 @@ def csv_to_anytone_json(csv_dir, base_dir, output_dir, friends=()):
         friends = {f.upper() for f in friends}
         contacts = [digital_contact_to_json(r, friends) for r in read_csv(contacts_csv)]
 
+    nxdn_csv = csv_dir / model["nxdn_contacts_csv"] if model.get("nxdn_contacts_csv") else None
+    nxdn = None
+    if nxdn_csv is not None and nxdn_csv.exists():
+        nxdn = [nxdn_contact_to_json(ix, r) for ix, r in enumerate(read_csv(nxdn_csv))]
+
     gps_csv = csv_dir / "GPSRoaming.CSV"
     # without GPSRoaming.CSV (no roaming points) the table is all unused memory
     gps = gps_roaming_to_json(
@@ -748,6 +774,8 @@ def csv_to_anytone_json(csv_dir, base_dir, output_dir, friends=()):
     write_json_records(output_dir / GPS_ROAMING_JSON, gps)
     if contacts is not None:
         write_json_records(output_dir / DIGITAL_CONTACTS_JSON, contacts)
+    if nxdn is not None:
+        write_json_records(output_dir / NXDN_CONTACTS_JSON, nxdn)
     if fm is not None:
         write_json_records(output_dir / FM_JSON, fm)
     if am is not None:

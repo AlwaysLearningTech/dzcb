@@ -854,7 +854,24 @@ def Channel_to_dict(index, channel, codeplug):
     return d
 
 
-def Zone_to_dict(index, zone, expand_members):
+def zone_default_channel(zone, defaults=()):
+    """
+    The channel a zone starts on, as both its A (main) and B (sub) channel:
+    the first member matching the "channel" pattern of the first default whose
+    "zone" pattern matches the zone name (regular expressions matched from
+    the start, case ignored), else the zone's first channel.
+    """
+    members = zone.unique_channels
+    for default in defaults:
+        if not re.match(default["zone"], zone.name, flags=re.IGNORECASE):
+            continue
+        for ch in members:
+            if any(re.match(default["channel"], n, flags=re.IGNORECASE) for n in (ch.short_name, ch.name)):
+                return ch
+    return members[0]
+
+
+def Zone_to_dict(index, zone, expand_members, defaults=()):
     d = {
         "No.": str(index + 1),
         "Zone Name": zone.name,
@@ -866,10 +883,11 @@ def Zone_to_dict(index, zone, expand_members):
             expand_members=expand_members,
         )
     )
+    start = zone_default_channel(zone, defaults)
     for list_name in ("A Channel", "B Channel"):
         d.update(
             format_member_list(
-                members=(zone.unique_channels[0],),
+                members=(start,),
                 list_name=list_name,
                 expand_members=expand_members,
             )
@@ -1224,6 +1242,7 @@ def Codeplug_to_anytone_csv(
     channel_overrides=(),
     fm_broadcast=None,
     am_airband=None,
+    zone_defaults=(),
 ):
     """
     :param channel_overrides: sequence of dicts with "set", a dict of channel
@@ -1235,6 +1254,9 @@ def Codeplug_to_anytone_csv(
     :param am_airband: sequence of dicts ("Zone", "Name", "Frequency",
         "Scan"), the AM airband channels by zone (see am_airband_plan),
         written for models with an airband receiver (578 without zones, 890)
+    :param zone_defaults: sequence of dicts with "zone" and "channel" regular
+        expressions picking the channel each zone starts on (see
+        zone_default_channel), as both its A and B channel
     :param scanlist_keep: channel names kept in scan lists cut to the radio's
         50 channel limit, in the last slots
     :param digital_contacts: sequence of dzcb.contacts.Contact written as the
@@ -1292,7 +1314,7 @@ def Codeplug_to_anytone_csv(
             csvw.writeheader()
             for ix, zone in enumerate(mcp.zones):
                 d = model["zone"].copy()
-                d.update(Zone_to_dict(ix, zone, model["expand_members"]))
+                d.update(Zone_to_dict(ix, zone, model["expand_members"], zone_defaults))
                 csvw.writerow(d)
         with (radio_dir / model["scanlist_filename"]).open("w", newline="") as f:
             csvw = csv.DictWriter(f, tuple(model["scanlist"].keys()), quoting=csv.QUOTE_ALL)

@@ -298,6 +298,11 @@ class CodeplugRecipe:
         as the Anytone airband memories and zones (AMAir.CSV, AMZone.CSV, and
         their JSON tables): 890 with zones, 578 memories only. Names must be
         unique. When unset the radios' AM tables are left alone.
+    :param anytone_zone_defaults: the channel Anytone zones start on, set as
+        both the A (main) and B (sub) channel: dicts with "zone" and "channel"
+        regular expressions (matched from the start, case ignored); the first
+        default whose zone pattern matches and that has a matching channel
+        wins. Zones without one start on their first channel.
     :param digital_contacts_friends: callsigns marked as friends in the JSON
         codeplugs' digital contact lists.
     :param digital_contacts_states: sequence of US states / Canadian provinces
@@ -376,6 +381,7 @@ class CodeplugRecipe:
         default=None, validator=optional_str_or_Path, converter=maybe_path
     )
     anytone_channel_overrides = attr.ib(factory=tuple, converter=tuple)
+    anytone_zone_defaults = attr.ib(factory=tuple, converter=tuple)
     anytone_am_airband = attr.ib(default=None, validator=optional_str_or_Path, converter=maybe_path)
     anytone_fm_broadcast = attr.ib(default=None, validator=optional_str_or_Path, converter=maybe_path)
     digital_contacts_friends = attr.ib(factory=tuple, converter=tuple)
@@ -662,6 +668,7 @@ class CodeplugRecipe:
             channel_overrides=self.anytone_channel_overrides,
             fm_broadcast=self._read_rows(self.anytone_fm_broadcast, "Frequency"),
             am_airband=self._read_rows(self.anytone_am_airband, "Frequency"),
+            zone_defaults=self.anytone_zone_defaults,
         )
         if self.anytone_json_base:
             bases = dzcb.anytone_json.settings_bases(self.anytone_json_base)

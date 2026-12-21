@@ -520,3 +520,24 @@ def test_am_airband_rules():
         [{"Zone": "", "Name": str(n), "Frequency": "121.5"} for n in range(3)], slots=2
     )
     assert [c[0] for c in channels] == ["0", "1"]
+
+
+def test_zone_defaults(complex_codeplug, tmp_path):
+    zone = complex_codeplug.zones[0]
+    names = [ch.short_name for ch in zone.unique_channels]
+    target = names[-1]
+    defaults = [{"zone": "nomatch", "channel": names[0]}, {"zone": zone.name[:2], "channel": target}]
+    assert dzcb.anytone.zone_default_channel(zone, defaults).short_name == target
+    assert dzcb.anytone.zone_default_channel(zone, [{"zone": ".*", "channel": "no such channel"}]) is zone.unique_channels[0]
+    dzcb.anytone.Codeplug_to_anytone_csv(complex_codeplug, tmp_path, models=["890_1_05"], zone_defaults=defaults)
+    row = next(csv.DictReader((tmp_path / "890_1_05" / "DMRZone.CSV").open(encoding="utf-8")))
+    assert row["A Channel"] == row["B Channel"] == target
+
+
+def test_nxdn_contact_to_json():
+    row = {"RADIO_ID": "57", "CALLSIGN": "KA7AAA", "FIRST_NAME": "Alice           ", "LAST_NAME": "Anderson",
+           "CITY": "Kent", "STATE": "Washington", "COUNTRY": "United States", "Attr": "0", "TxForbid": "0", "Ring": "0"}
+    assert dzcb.anytone_json.nxdn_contact_to_json(0, row) == {
+        "ID": "0", "Valid": "1", "Code": "57", "Attr": "0", "TxForbid": "0", "name": "Alice", "Ring": "0",
+        "City": "Kent", "CallSign": "KA7AAA", "Prov": "Washington", "Country": "United States", "Remarks": "Anderson",
+    }
