@@ -49,6 +49,9 @@ REPEATERBOOK_EXPORTS_ENV = "DZCB_REPEATERBOOK_EXPORTS"
 REPEATERBOOK_DEFAULT_STATES = ("Washington", "Oregon")
 # RepeaterBook terms limit retention to the immediate workflow
 REPEATERBOOK_CACHE_MAX_AGE = 3600
+# An app's listings-per-export limit (1000 for a default app); an export of
+# exactly this many is probably cut short
+REPEATERBOOK_EXPORT_LIMIT = 1000
 REPEATERBOOK_DEFAULT_NAME_FORMAT = "{Callsign} {Nearest City} {Landmark}"
 CSV_ZONE_NAME = "Zone Name"
 CSV_LAT = "Lat"
@@ -328,6 +331,13 @@ def iter_cached_repeaters(states=None, max_age=REPEATERBOOK_CACHE_MAX_AGE):
             len(rb_api_resp["results"]),
             cached_json_file,
         )
+        if len(rb_api_resp["results"]) >= REPEATERBOOK_EXPORT_LIMIT:
+            logger.warning(
+                "RepeaterBook returned %s listings for %s, the app's per-export limit: "
+                "the export is probably incomplete",
+                len(rb_api_resp["results"]),
+                state,
+            )
         for repeater in rb_api_resp["results"]:
             yield repeater
 
