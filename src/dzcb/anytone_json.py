@@ -67,6 +67,11 @@ MODELS = {
         # members stored per scan list; unused slots are -1
         scanlist_slots=100,
         zone_keys=("ID", "Valid", "CurWorkCH", "CurWorkCH_Sub", "CH_Count", "ZoneName", "hide", "count"),
+        # How CPS writes a codeplug depends on where it came from. Read from a
+        # radio: offsets as the unrounded difference of the frequencies
+        # (0.599999999999994) and unused GPS rows with radius 33488895
+        # (0x01FEFFFF). After a CSV import: 0.6 and 65535. Both are the same
+        # codeplug; dzcb writes the CSV import form for every model.
         gps_filler_radius="65535",
         gps_filler_rows=16,
         raw_offsets=False,
@@ -81,12 +86,9 @@ MODELS = {
         digital_contacts_csv=None,
         scanlist_slots=50,
         zone_keys=("ID", "Valid", "CurWorkCH", "CurWorkCH_Sub", "CH_Count", "ZoneName", "hide"),
-        # unused GPS roaming rows hold 0x01FEFFFF here
-        gps_filler_radius="33488895",
+        gps_filler_radius="65535",
         gps_filler_rows=16,
-        # 578 CPS writes the offset as the unrounded difference of the two
-        # frequencies (0.599999999999994); same value, matched for byte-for-byte checks
-        raw_offsets=True,
+        raw_offsets=False,
         csv_models=("578_1_22",),
         json_folder="578_1_22",
     ),
@@ -100,7 +102,7 @@ MODELS = {
         # only the points: no unused rows after them
         gps_filler_radius="65535",
         gps_filler_rows=0,
-        raw_offsets=True,
+        raw_offsets=False,
         # no ScanDigiGroupHold, ScanDigiPriHold, ScanAnaHold in its scan list settings
         scan_holds=False,
         csv_models=("878_4_00",),
@@ -150,7 +152,9 @@ ON_OFF = {"Off": "0", "On": "1"}
 SQUELCH = {"Carrier": "0", "CTCSS/DCS": "1"}
 SLOT = {"1": "0", "2": "1"}
 # Busy Lock/TX Permit; the export only showed these three
-TX_PERMIT = {"Off": "0", "Always": "0", "Same Color Code": "3"}
+TX_PERMIT = {"Off": "0", "Always": "0", "Channel Free": "2", "Same Color Code": "3"}
+# "Exclude channel from roaming" and "Ana APRS Mute" are 0/1 already
+ZERO_ONE = {"0": "0", "1": "1"}
 CALL_TYPE = {"Private Call": "0", "Group Call": "1", "All Call": "2"}
 CALL_ALERT = {"None": "0"}
 SCAN_MODE = {"Off": "0"}
@@ -205,7 +209,8 @@ CHANNEL_GENERATED = {
     "ID", "Valid", "RX_Fre", "Dup", "Offset_Fre", "Type", "Power", "WN", "OVIE",
     "Dec_Type", "Dec_CTCSS", "Dec_DCS", "Enc_Type", "Enc_CTCSS", "Enc_DCS",
     "Define_CTCSS", "Call_ID", "RepLock", "SQLCON", "ScanList", "CC", "Slot",
-    "Name", "simplex", "set_tdma_item_en", "TXCC", "txcc",
+    "Name", "simplex", "set_tdma_item_en", "TXCC", "txcc", "BS_Mode", "roam_forbid",
+    "ana_aprs_mute",
 }
 
 
@@ -360,6 +365,14 @@ def channel_to_json(row, template, talkgroup_index, scanlist_index, keys=CHANNEL
             "set_tdma_item_en": "1" if repeater_slot else "0",
             "TXCC": tx_cc,
             "txcc": tx_cc,
+            # APRS RX on the channel (890 CPS 1.06 export)
+            "BS_Mode": _lookup(ON_OFF, _column(row, "APRS RX", default="Off"), "APRS RX"),
+            "roam_forbid": _lookup(
+                ZERO_ONE,
+                _column(row, "Exclude channel from roaming", "Exclude Channel From Roaming", default="0"),
+                "Exclude channel from roaming",
+            ),
+            "ana_aprs_mute": _lookup(ZERO_ONE, _column(row, "Ana APRS Mute", default="0"), "Ana APRS Mute"),
         }
     )
     missing = [key for key in keys if key not in record]
@@ -404,10 +417,15 @@ def talkgroup_to_json(row):
 CONTACT_CITY_LIMIT = 15
 
 
-def digital_contact_to_json(row):
-    """One digital contact list CSV row -> one RxContacts.json record."""
+def digital_contact_to_json(row, friends=()):
+    """
+    One digital contact list CSV row -> one RxContacts.json record; callsigns
+    in friends are marked as friends (MyFriend, which the CSV doesn't have).
+    """
     record = talkgroup_to_json(row)
     record["City"] = (row.get("City") or "")[:CONTACT_CITY_LIMIT].rstrip()
+    if record["CallSign"].upper() in friends:
+        record["MyFriend"] = "1"
     return record
 
 
@@ -540,7 +558,7 @@ def read_model(base_dir):
     return records[0]["type"] if records else DEFAULT_MODEL
 
 
-def csv_to_anytone_json(csv_dir, base_dir, output_dir):
+def csv_to_anytone_json(csv_dir, base_dir, output_dir, friends=()):
     """
     Write a CPS JSON codeplug to output_dir from a CSV codeplug in csv_dir,
     for the model in the base's machine.json. base_dir is a JSON export or
@@ -551,7 +569,8 @@ def csv_to_anytone_json(csv_dir, base_dir, output_dir):
 
     The DMR digital contact list goes in the JSON when the CSV codeplug has
     one and the model's JSON has a contact table (890, 878); the 578 and NXDN
-    contact lists stay CSV.
+    contact lists stay CSV. Contacts whose callsign is in friends are
+    marked as friends.
     """
     base_dirs = _base_dirs(base_dir)
     csv_dir, output_dir = Path(csv_dir), Path(output_dir)
@@ -596,7 +615,8 @@ def csv_to_anytone_json(csv_dir, base_dir, output_dir):
     contacts_csv = csv_dir / model["digital_contacts_csv"] if model["digital_contacts_csv"] else None
     contacts = None
     if contacts_csv is not None and contacts_csv.exists():
-        contacts = [digital_contact_to_json(r) for r in read_csv(contacts_csv)]
+        friends = {f.upper() for f in friends}
+        contacts = [digital_contact_to_json(r, friends) for r in read_csv(contacts_csv)]
 
     gps_csv = csv_dir / "GPSRoaming.CSV"
     # without GPSRoaming.CSV (no roaming points) the table is all unused memory

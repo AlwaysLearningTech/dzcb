@@ -5,6 +5,7 @@ exports of one codeplug in both CSV and JSON; the rows here are made up.
 import csv
 import json
 
+import attr
 import pytest
 
 import dzcb.anytone
@@ -293,8 +294,8 @@ def test_578_layout(csv_dir_578, tmp_path):
         assert record["txcc"] == (row["TXCC"] or row["Rx Color Code"])
         rx, tx = float(row["Receive Frequency"]), float(row["Transmit Frequency"])
         if rx != tx:
-            # the unrounded difference, as 578 CPS writes it
-            assert record["Offset_Fre"] == "%.15g" % abs(tx - rx)
+            # rounded, as CPS writes a codeplug imported from CSV
+            assert record["Offset_Fre"] == anytone_json._mhz(abs(tx - rx))
     assert all(list(z) == list(anytone_json.MODELS["D578UV"]["zone_keys"]) for z in read_json_records(out / "zones.json"))
     slots = read_json_records(out / "ScanList_ChannelList2_CH_Index.json")
     assert len(slots) == 50 * len(read_json_records(out / "ScanList.json"))
@@ -302,7 +303,7 @@ def test_578_layout(csv_dir_578, tmp_path):
     assert {(s["Scn_PriorityCh"], s["Scn_PriorityCH1"], s["Scn_PriorityCH2"]) for s in settings} == {("1", "1", "0")}
     gps = read_json_records(out / "STR_ZONE_BARS.json")
     assert gps[0]["Radius"] == "48280"
-    assert gps[-1]["Radius"] == "33488895"
+    assert gps[-1]["Radius"] == "65535"
 
 
 def test_unknown_model(csv_dir, tmp_path):
@@ -369,3 +370,62 @@ def test_settings_keep_shared(tmp_path):
     assert sorted(p.name for p in (settings / "common").iterdir()) == ["ToneTip_A.json"]
     assert read_json_records(settings / "common" / "ToneTip_A.json") == [{"Freq": "1200", "Time": "100"}]
     assert read_json_records(settings / "D878UV" / "option.json") == [{"MicLevel": "1"}]
+
+
+APRS = {
+    "APRS RX": "On",
+    "Busy Lock/TX Permit": "Channel Free",
+    "Exclude Channel From Roaming": "1",
+    "Ana APRS Mute": "1",
+}
+
+
+def test_channel_overrides(complex_codeplug, base_dir, tmp_path):
+    """Settings dzcb has no field for, set per channel; 890 CPS 1.06 encodings."""
+    first = complex_codeplug.channels[0]
+    overrides = [{"name": first.short_name, "frequency": first.frequency, "set": APRS}]
+    dzcb.anytone.Codeplug_to_anytone_csv(
+        complex_codeplug, tmp_path / "csv", models=["890_1_05"], channel_overrides=overrides
+    )
+    rows = list(csv.DictReader((tmp_path / "csv" / "890_1_05" / "Channel.CSV").open(encoding="utf-8")))
+    # the 890 spells it "Exclude channel from roaming": matched with case ignored
+    assert [rows[0][k] for k in ("APRS RX", "Busy Lock/TX Permit", "Exclude channel from roaming", "Ana APRS Mute")] == [
+        "On", "Channel Free", "1", "1"
+    ]
+    assert all(r["APRS RX"] == "Off" for r in rows[1:])
+    out = anytone_json.csv_to_anytone_json(tmp_path / "csv" / "890_1_05", base_dir, tmp_path / "out")
+    channels = read_json_records(out / "ChannelDadas.json")
+    assert [channels[0][k] for k in ("BS_Mode", "RepLock", "roam_forbid", "ana_aprs_mute")] == ["1", "2", "1", "1"]
+    assert channels[1]["BS_Mode"] == "0" and channels[1]["roam_forbid"] == "0"
+
+
+def test_channel_override_needs_a_match():
+    row = {"Channel Name": "APRS", "Receive Frequency": "144.39000"}
+    assert dzcb.anytone.channel_override_matches({"frequency": "144.39", "set": {}}, row)
+    assert dzcb.anytone.channel_override_matches({"name": "aprs", "set": {}}, row)
+    assert not dzcb.anytone.channel_override_matches({"name": "APRS", "frequency": 144.8, "set": {}}, row)
+    assert not dzcb.anytone.channel_override_matches({"set": {}}, row)
+
+
+def test_890_dcs_suffix(complex_codeplug, tmp_path):
+    channels = [
+        attr.evolve(ch, tone_decode="D023", tone_encode="D754")
+        if isinstance(ch, dzcb.model.AnalogChannel) else ch
+        for ch in complex_codeplug.channels
+    ]
+    cp = attr.evolve(complex_codeplug, channels=channels)
+    dzcb.anytone.Codeplug_to_anytone_csv(cp, tmp_path, models=["890_1_05", "878_4_00"])
+    for model, suffix in (("890_1_05", "N"), ("878_4_00", "")):
+        rows = list(csv.DictReader((tmp_path / model / "Channel.CSV").open(encoding="utf-8")))
+        codes = [r[f] for r in rows for f in ("CTCSS/DCS Decode", "CTCSS/DCS Encode") if r[f].startswith("D")]
+        assert codes and all(c.endswith(suffix) and len(c) == 4 + len(suffix) for c in codes)
+
+
+def test_friends(complex_codeplug, base_dir, tmp_path):
+    people = [
+        dzcb.contacts.Contact(3100001, "KA7AAA", "Alice", "Anderson"),
+        dzcb.contacts.Contact(3100002, "KA7BBB", "Bob", "Builder"),
+    ]
+    dzcb.anytone.Codeplug_to_anytone_csv(complex_codeplug, tmp_path / "csv", models=["890_1_05"], digital_contacts=people)
+    out = anytone_json.csv_to_anytone_json(tmp_path / "csv" / "890_1_05", base_dir, tmp_path / "out", friends=["ka7bbb"])
+    assert [c["MyFriend"] for c in read_json_records(out / "RxContacts.json")] == ["0", "1"]

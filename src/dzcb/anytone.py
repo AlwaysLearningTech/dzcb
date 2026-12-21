@@ -17,6 +17,7 @@ import csv
 import enum
 import logging
 from pathlib import Path
+import re
 
 from dzcb import AMATEUR_220, COMMERCIAL_UHF, COMMERCIAL_VHF
 from dzcb.model import AnalogChannel, Bandwidth, DigitalChannel, uniquify_contacts
@@ -735,6 +736,8 @@ SUPPORTED_RADIOS = {
         gps_roaming=True,
         gps_roaming_slots=16,
         tx_color_code_field="txcc",
+        # CPS 1.06 writes normal DCS codes as D023N
+        dcs_suffix="N",
         replace_field_names={
             "Color Code": "RX Color Code",
             "Contact": "Contact/Talk Group",
@@ -1047,6 +1050,43 @@ def write_nxdn_contacts(path, contacts):
             )
 
 
+DCS_CODE = re.compile(r"^D[0-7]{3}$")
+TONE_FIELDS = ("CTCSS/DCS Decode", "CTCSS/DCS Encode")
+
+
+def channel_override_matches(override, row):
+    """
+    Whether a channel override applies to a channel CSV row: its "name"
+    (a regular expression matched from the start of the channel name, case
+    ignored) and "frequency" (receive frequency in MHz), each when given.
+    """
+    name = override.get("name")
+    if name and not re.match(name, row.get("Channel Name", ""), flags=re.IGNORECASE):
+        return False
+    frequency = override.get("frequency")
+    if frequency is not None and abs(float(row["Receive Frequency"]) - float(frequency)) > 1e-6:
+        return False
+    return bool(name or frequency is not None)
+
+
+def apply_channel_overrides(row, overrides):
+    """
+    Set CSV columns of a channel row from the overrides that match it. A
+    column is found with case ignored, since the models spell some
+    differently ("Exclude channel from roaming"); columns the model doesn't
+    have are left out.
+    """
+    columns = {k.lower(): k for k in row}
+    for override in overrides:
+        if not channel_override_matches(override, row):
+            continue
+        for column, value in override["set"].items():
+            key = columns.get(column.lower())
+            if key is not None:
+                row[key] = value
+    return row
+
+
 def Codeplug_to_anytone_csv(
     cp,
     output_dir,
@@ -1056,8 +1096,12 @@ def Codeplug_to_anytone_csv(
     digital_contacts=None,
     nxdn_contacts=None,
     scanlist_keep=(),
+    channel_overrides=(),
 ):
     """
+    :param channel_overrides: sequence of dicts with "set", a dict of channel
+        CSV columns and values (e.g. {"APRS RX": "On"}), applied to channels
+        matching "name" (a regular expression) and/or "frequency" (RX MHz)
     :param scanlist_keep: channel names kept in scan lists cut to the radio's
         50 channel limit, in the last slots
     :param digital_contacts: sequence of dzcb.contacts.Contact written as the
@@ -1104,6 +1148,11 @@ def Codeplug_to_anytone_csv(
                 tx_cc_field = model.get("tx_color_code_field")
                 if tx_cc_field and isinstance(channel, DigitalChannel):
                     d[tx_cc_field] = str(channel.color_code)
+                if model.get("dcs_suffix"):
+                    for field in TONE_FIELDS:
+                        if DCS_CODE.match(d.get(field) or ""):
+                            d[field] += model["dcs_suffix"]
+                apply_channel_overrides(d, channel_overrides)
                 csvw.writerow(d)
         with (radio_dir / model["zone_filename"]).open("w", newline="") as f:
             csvw = csv.DictWriter(f, tuple(model["zone"].keys()), quoting=csv.QUOTE_ALL)

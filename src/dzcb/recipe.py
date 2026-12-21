@@ -279,6 +279,14 @@ class CodeplugRecipe:
         written to anytone_json/<model>: dzcb's channels, zones, scan lists,
         talkgroups and GPS roaming, with every other setting copied from the
         settings.
+    :param anytone_channel_overrides: Anytone channel settings dzcb has no
+        field for, as dicts: "set" holds channel CSV columns and values (e.g.
+        {"APRS RX": "On", "Busy Lock/TX Permit": "Channel Free"}) for the
+        channels matching "name" (a regular expression) and/or "frequency"
+        (RX MHz). Columns a model doesn't have are skipped; the JSON codeplugs
+        carry them too.
+    :param digital_contacts_friends: callsigns marked as friends in the JSON
+        codeplugs' digital contact lists.
     :param digital_contacts_states: sequence of US states / Canadian provinces
         (postal codes or names). When set, DMR and NXDN contact lists of the
         RadioID users in those states are written for models that have them
@@ -354,6 +362,8 @@ class CodeplugRecipe:
     anytone_json_base = attr.ib(
         default=None, validator=optional_str_or_Path, converter=maybe_path
     )
+    anytone_channel_overrides = attr.ib(factory=tuple, converter=tuple)
+    digital_contacts_friends = attr.ib(factory=tuple, converter=tuple)
     digital_contacts_states = attr.ib(default=None)
     digital_contacts_fcc_names = attr.ib(
         default=True, validator=required_bool, converter=bool
@@ -626,6 +636,7 @@ class CodeplugRecipe:
             digital_contacts=self.digital_contacts("dmr"),
             nxdn_contacts=self.digital_contacts("nxdn"),
             scanlist_keep=self.anytone_scanlist_keep,
+            channel_overrides=self.anytone_channel_overrides,
         )
         if self.anytone_json_base:
             bases = dzcb.anytone_json.settings_bases(self.anytone_json_base)
@@ -656,6 +667,7 @@ class CodeplugRecipe:
                     csv_dir,
                     base,
                     append_dir_and_create(self.output_dir, "anytone_json", model["json_folder"]),
+                    friends=self.digital_contacts_friends,
                 )
 
     def digital_contacts(self, kind):
