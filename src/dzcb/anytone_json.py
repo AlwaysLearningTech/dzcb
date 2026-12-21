@@ -667,6 +667,27 @@ def read_model(base_dir):
     return records[0]["type"] if records else DEFAULT_MODEL
 
 
+OPTIONS_JSON = "option.json"
+
+
+def check_radio_read(base_dir):
+    """
+    Refuse settings that weren't read from a radio. CPS exports a codeplug it never read from a radio with every optional setting zero and band plan 0 (machine.json "id"); imported, that resets the radio's options, and a band plan that doesn't match the radio's stops CPS writing to it. A build must never change the band plan, so its settings have to come from the radio.
+    """
+    base_dirs = _base_dirs(base_dir)
+    path = _base_file(base_dirs, OPTIONS_JSON)
+    if path is None:
+        return
+    records = read_json_records(path)
+    if records and records[0] and all(v in ("0", "") for v in records[0].values()):
+        machine = _base_file(base_dirs, MACHINE_JSON)
+        band = read_json_records(machine)[0].get("id") if machine else None
+        raise ValueError(
+            "{} has every optional setting zero (band plan {}): a CPS export never read from a radio. "
+            "Read the radio in CPS and export that instead.".format(path, band)
+        )
+
+
 def csv_to_anytone_json(csv_dir, base_dir, output_dir, friends=()):
     """
     Write a CPS JSON codeplug to output_dir from a CSV codeplug in csv_dir,
@@ -685,6 +706,7 @@ def csv_to_anytone_json(csv_dir, base_dir, output_dir, friends=()):
     csv_dir, output_dir = Path(csv_dir), Path(output_dir)
     if not any(list(d.glob("*.LSTJ")) for d in base_dirs):
         raise ValueError("{} is not a CPS JSON export (no .LSTJ index)".format(", ".join(map(str, base_dirs))))
+    check_radio_read(base_dirs)
     model_type = read_model(base_dirs)
     try:
         model = MODELS[model_type]
@@ -884,6 +906,7 @@ def extract_settings(export_dir, settings_dir, keep_shared=False):
     export_dir, settings_dir = Path(export_dir), Path(settings_dir)
     if not _is_export(export_dir):
         raise ValueError("{} is not a CPS JSON export (no .LSTJ index)".format(export_dir))
+    check_radio_read(export_dir)
     model_type = read_model(export_dir)
     settings_dir.mkdir(parents=True, exist_ok=True)
 

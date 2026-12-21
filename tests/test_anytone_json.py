@@ -541,3 +541,14 @@ def test_nxdn_contact_to_json():
         "ID": "0", "Valid": "1", "Code": "57", "Attr": "0", "TxForbid": "0", "name": "Alice", "Ring": "0",
         "City": "Kent", "CallSign": "KA7AAA", "Prov": "Washington", "Country": "United States", "Remarks": "Anderson",
     }
+
+
+def test_settings_must_be_read_from_radio(tmp_path, csv_dir):
+    """A CPS export never read from a radio (all options zero, band plan 0) would reset the radio's options and band plan."""
+    blank = export(tmp_path / "blank", "D878UV", "4_01-JSON.LSTJ", [{"Beep": "0", "Start_Char": ""}])
+    write_json_records(blank / "machine.json", [{"id": "0", "type": "D878UV"}])
+    with pytest.raises(ValueError, match="never read from a radio"):
+        anytone_json.extract_settings(blank, tmp_path / "settings")
+    with pytest.raises(ValueError, match="band plan 0"):
+        anytone_json.csv_to_anytone_json(csv_dir, blank, tmp_path / "json")
+    assert not (tmp_path / "settings").exists()
