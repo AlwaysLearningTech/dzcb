@@ -606,6 +606,13 @@ CONTACT_CITY_LIMIT = 15
 # rest with 0xFF; the 878 uses all 32 and marks empty rows with zone 255.
 GPS_ROAMING_ROWS = 32
 
+FM_FILENAME = "FM.CSV"
+FM_FIELDS = ("No.", "Frequency[MHz]", "Scan")
+# FM broadcast memories 1-100; the CPS export adds the FM VFO as No. 101
+FM_SLOTS = 100
+FM_NAME_LIMIT = 16
+
+
 SUPPORTED_RADIOS = {
     "578_1_11": dict(
         version="1.11",
@@ -691,6 +698,7 @@ SUPPORTED_RADIOS = {
         digital_contacts_filename="DigitalContactList.CSV",
         gps_roaming=True,
         gps_roaming_slots=16,
+        fm_fields=FM_FIELDS,
         tx_color_code_field="TXCC",
         replace_field_names={
             "Through Mode": "Simplex",
@@ -713,6 +721,7 @@ SUPPORTED_RADIOS = {
         digital_contacts_filename="DigitalContactList.CSV",
         gps_roaming=True,
         gps_roaming_empty_zone="255",
+        fm_fields=FM_FIELDS,
         tx_color_code_field="TxCC",
         replace_field_names={
             "Color Code": "RX Color Code",
@@ -735,6 +744,7 @@ SUPPORTED_RADIOS = {
         nxdn_contacts_filename="NXDigitalContactList.CSV",
         gps_roaming=True,
         gps_roaming_slots=16,
+        fm_fields=FM_FIELDS + ("Name",),
         tx_color_code_field="txcc",
         # CPS 1.06 writes normal DCS codes as D023N
         dcs_suffix="N",
@@ -1054,6 +1064,37 @@ DCS_CODE = re.compile(r"^D[0-7]{3}$")
 TONE_FIELDS = ("CTCSS/DCS Decode", "CTCSS/DCS Encode")
 
 
+def write_fm_broadcast(path, stations, fields=FM_FIELDS):
+    """
+    Write the FM broadcast receiver's memories (FM.CSV) from stations: dicts
+    with "Frequency" (MHz), "Name" (written where the model has a Name
+    column, cut to 16 characters) and "Scan" ("Add"/"Del", default "Add").
+    """
+    stations = list(stations)
+    if len(stations) > FM_SLOTS:
+        logger.warning("%d FM stations; only the first %d fit", len(stations), FM_SLOTS)
+        stations = stations[:FM_SLOTS]
+    with Path(path).open("w", newline="") as f:
+        csvw = csv.DictWriter(f, fields, quoting=csv.QUOTE_ALL, extrasaction="ignore")
+        csvw.writeheader()
+        for ix, station in enumerate(stations, start=1):
+            mhz = float(station["Frequency"])
+            if not 87.5 <= mhz <= 108.0:
+                raise ValueError("FM station {!r} is outside 87.5-108 MHz".format(station))
+            name = (station.get("Name") or "").strip()
+            if len(name) > FM_NAME_LIMIT:
+                logger.warning("FM station name %r cut to %d characters", name, FM_NAME_LIMIT)
+                name = name[:FM_NAME_LIMIT].rstrip()
+            csvw.writerow(
+                {
+                    "No.": str(ix),
+                    "Frequency[MHz]": "{:.3f}".format(mhz),
+                    "Scan": (station.get("Scan") or "Add").strip(),
+                    "Name": name,
+                }
+            )
+
+
 def channel_override_matches(override, row, model_id=None):
     """
     Whether a channel override applies to a channel CSV row: its "name"
@@ -1101,12 +1142,15 @@ def Codeplug_to_anytone_csv(
     nxdn_contacts=None,
     scanlist_keep=(),
     channel_overrides=(),
+    fm_broadcast=None,
 ):
     """
     :param channel_overrides: sequence of dicts with "set", a dict of channel
         CSV columns and values (e.g. {"APRS RX": "On"}), applied to channels
         matching "name" (a regular expression) and/or "frequency" (RX MHz),
         on the models whose ids start with one of "models" (all when absent)
+    :param fm_broadcast: sequence of dicts ("Frequency", "Name", "Scan")
+        written as the FM broadcast memories (FM.CSV) for models that have them
     :param scanlist_keep: channel names kept in scan lists cut to the radio's
         50 channel limit, in the last slots
     :param digital_contacts: sequence of dzcb.contacts.Contact written as the
@@ -1183,6 +1227,8 @@ def Codeplug_to_anytone_csv(
                 slots=model.get("gps_roaming_slots", GPS_ROAMING_ROWS),
                 empty_zone=model.get("gps_roaming_empty_zone", "0"),
             )
+        if fm_broadcast and model.get("fm_fields"):
+            write_fm_broadcast(radio_dir / FM_FILENAME, fm_broadcast, model["fm_fields"])
         if digital_contacts and model.get("digital_contacts_filename"):
             write_digital_contacts(
                 radio_dir / model["digital_contacts_filename"], digital_contacts

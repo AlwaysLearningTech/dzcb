@@ -42,6 +42,11 @@ TALKGROUPS_JSON = "Contacts.json"
 # DMR private call contacts (the digital contact list)
 DIGITAL_CONTACTS_JSON = "RxContacts.json"
 GPS_ROAMING_JSON = "STR_ZONE_BARS.json"
+# FM broadcast memories; replaced only when the CSV codeplug has FM.CSV, so
+# it stays a setting otherwise. No name field: names are CSV only.
+FM_CSV = "FM.CSV"
+FM_JSON = "Fmdata.json"
+FM_VFO_FIRST_ID = 101
 
 GENERATED = (
     CHANNELS_JSON,
@@ -149,6 +154,7 @@ CHANNEL_TYPE = {"A-Analog": "0", "D-Digital": "1"}
 POWER = {"Low": "0", "Mid": "1", "High": "2", "Turbo": "3"}
 BANDWIDTH = {"12.5K": "0", "25K": "1"}
 ON_OFF = {"Off": "0", "On": "1"}
+ADD_DEL = {"Del": "0", "Add": "1"}
 SQUELCH = {"Carrier": "0", "CTCSS/DCS": "1"}
 SLOT = {"1": "0", "2": "1"}
 # Busy Lock/TX Permit; the export only showed these three
@@ -534,6 +540,21 @@ def gps_roaming_to_json(rows, filler_radius=GPS_ROAMING_FILLER["Radius"], filler
     return points + [dict(filler) for _ in range(filler_rows)]
 
 
+def fm_to_json(rows, base_records=()):
+    """FM.CSV rows -> Fmdata.json records, then the base's FM VFO (ID 101)."""
+    records = [
+        {
+            "ID": str(int(row["No."])),
+            "Valid": "1",
+            "Scan": _lookup(ADD_DEL, row["Scan"], "Scan"),
+            "RxFre": "{:g}".format(float(row["Frequency[MHz]"])),
+        }
+        for row in rows
+        if int(row["No."]) < FM_VFO_FIRST_ID
+    ]
+    return records + [r for r in base_records if int(r.get("ID", 0)) >= FM_VFO_FIRST_ID]
+
+
 def _base_dirs(base_dir):
     """A base is one folder, or several (shared settings first, then the model's)."""
     if isinstance(base_dir, (str, Path)):
@@ -624,6 +645,12 @@ def csv_to_anytone_json(csv_dir, base_dir, output_dir, friends=()):
         read_csv(gps_csv) if gps_csv.exists() else [], model["gps_filler_radius"], model["gps_filler_rows"]
     )
 
+    fm_csv = csv_dir / FM_CSV
+    fm = None
+    if fm_csv.exists():
+        fm_base = _base_file(base_dirs, FM_JSON)
+        fm = fm_to_json(read_csv(fm_csv), read_json_records(fm_base) if fm_base else ())
+
     # every table is built; now write: the base export, then dzcb's tables
     output_dir.mkdir(parents=True, exist_ok=True)
     for d in base_dirs:
@@ -642,6 +669,8 @@ def csv_to_anytone_json(csv_dir, base_dir, output_dir, friends=()):
     write_json_records(output_dir / GPS_ROAMING_JSON, gps)
     if contacts is not None:
         write_json_records(output_dir / DIGITAL_CONTACTS_JSON, contacts)
+    if fm is not None:
+        write_json_records(output_dir / FM_JSON, fm)
     logger.info(
         "Wrote Anytone %s JSON codeplug to '%s': %d channels, %d zones, %d scan lists, "
         "%d talkgroups, %d digital contacts; settings from '%s'",

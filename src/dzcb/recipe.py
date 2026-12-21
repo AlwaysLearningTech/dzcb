@@ -2,6 +2,7 @@
 A recipe describes how to generate a codeplug
 """
 from importlib_resources import files
+import csv
 import json
 import logging
 from pathlib import Path
@@ -286,6 +287,11 @@ class CodeplugRecipe:
         (RX MHz), on the models whose ids start with one of "models" (e.g.
         ["890"]; all when absent). Columns a model doesn't have are skipped; the JSON codeplugs
         carry them too.
+    :param anytone_fm_broadcast: CSV file of FM broadcast stations (columns
+        Frequency in MHz, Name, optional Scan "Add"/"Del"; other columns are
+        ignored), written in order as the Anytone FM radio memories (FM.CSV, and
+        Fmdata.json in the JSON codeplugs). Names appear on models with a name
+        column (890). When unset the radios' FM memories are left alone.
     :param digital_contacts_friends: callsigns marked as friends in the JSON
         codeplugs' digital contact lists.
     :param digital_contacts_states: sequence of US states / Canadian provinces
@@ -364,6 +370,7 @@ class CodeplugRecipe:
         default=None, validator=optional_str_or_Path, converter=maybe_path
     )
     anytone_channel_overrides = attr.ib(factory=tuple, converter=tuple)
+    anytone_fm_broadcast = attr.ib(default=None, validator=optional_str_or_Path, converter=maybe_path)
     digital_contacts_friends = attr.ib(factory=tuple, converter=tuple)
     digital_contacts_states = attr.ib(default=None)
     digital_contacts_fcc_names = attr.ib(
@@ -615,6 +622,12 @@ class CodeplugRecipe:
         self.build_codeplug()
         self.expand_codeplug()
 
+    def _fm_broadcast(self):
+        if self.anytone_fm_broadcast is None:
+            return None
+        with Path(self.anytone_fm_broadcast).open(newline="", encoding="utf-8-sig") as f:
+            return [row for row in csv.DictReader(f) if (row.get("Frequency") or "").strip()]
+
     def anytone(self):
         if not self.output_anytone:
             return  # False or None, skip output
@@ -638,6 +651,7 @@ class CodeplugRecipe:
             nxdn_contacts=self.digital_contacts("nxdn"),
             scanlist_keep=self.anytone_scanlist_keep,
             channel_overrides=self.anytone_channel_overrides,
+            fm_broadcast=self._fm_broadcast(),
         )
         if self.anytone_json_base:
             bases = dzcb.anytone_json.settings_bases(self.anytone_json_base)

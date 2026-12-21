@@ -433,3 +433,40 @@ def test_friends(complex_codeplug, base_dir, tmp_path):
     dzcb.anytone.Codeplug_to_anytone_csv(complex_codeplug, tmp_path / "csv", models=["890_1_05"], digital_contacts=people)
     out = anytone_json.csv_to_anytone_json(tmp_path / "csv" / "890_1_05", base_dir, tmp_path / "out", friends=["ka7bbb"])
     assert [c["MyFriend"] for c in read_json_records(out / "RxContacts.json")] == ["0", "1"]
+
+
+FM_STATIONS = [
+    {"Frequency": "97.3", "Name": "Seattle KIRO-FM", "Scan": "Add"},
+    {"Frequency": "88.5", "Name": "Seattle KNKX LP and much too long", "Scan": "Del"},
+]
+
+
+def test_fm_broadcast(complex_codeplug, tmp_path):
+    dzcb.anytone.Codeplug_to_anytone_csv(
+        complex_codeplug, tmp_path, models=["890_1_05", "878_4_00", "578_1_22"], fm_broadcast=FM_STATIONS
+    )
+    rows = list(csv.DictReader((tmp_path / "890_1_05" / "FM.CSV").open(encoding="utf-8")))
+    assert [(r["No."], r["Frequency[MHz]"], r["Scan"], r["Name"]) for r in rows] == [
+        ("1", "97.300", "Add", "Seattle KIRO-FM"),
+        ("2", "88.500", "Del", "Seattle KNKX LP"),
+    ]
+    for model in ("878_4_00", "578_1_22"):
+        with (tmp_path / model / "FM.CSV").open(encoding="utf-8") as f:
+            assert next(csv.reader(f)) == ["No.", "Frequency[MHz]", "Scan"]
+
+
+def test_fm_broadcast_range(complex_codeplug, tmp_path):
+    with pytest.raises(ValueError):
+        dzcb.anytone.Codeplug_to_anytone_csv(
+            complex_codeplug, tmp_path, models=["890_1_05"], fm_broadcast=[{"Frequency": "162.55"}]
+        )
+
+
+def test_fm_to_json_keeps_vfo():
+    rows = [{"No.": "1", "Frequency[MHz]": "97.300", "Scan": "Add"}, {"No.": "2", "Frequency[MHz]": "108.000", "Scan": "Del"}]
+    base = [{"ID": "1", "Valid": "1", "Scan": "1", "RxFre": "94.9"}, {"ID": "101", "Valid": "1", "Scan": "0", "RxFre": "108"}]
+    assert dzcb.anytone_json.fm_to_json(rows, base) == [
+        {"ID": "1", "Valid": "1", "Scan": "1", "RxFre": "97.3"},
+        {"ID": "2", "Valid": "1", "Scan": "0", "RxFre": "108"},
+        {"ID": "101", "Valid": "1", "Scan": "0", "RxFre": "108"},
+    ]
