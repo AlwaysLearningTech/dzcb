@@ -303,6 +303,7 @@ class CodeplugRecipe:
         regular expressions (matched from the start, case ignored); the first
         default whose zone pattern matches and that has a matching channel
         wins. Zones without one start on their first channel.
+    :param anytone_options: {option.json key: value} Optional Settings set the same on every Anytone JSON codeplug (e.g. {"Beep": "0"}), overriding the settings base; a key a model doesn't have is an error.
     :param digital_contacts_friends: callsigns marked as friends in the JSON
         codeplugs' digital contact lists.
     :param digital_contacts_states: sequence of US states / Canadian provinces
@@ -384,6 +385,7 @@ class CodeplugRecipe:
     anytone_zone_defaults = attr.ib(factory=tuple, converter=tuple)
     anytone_am_airband = attr.ib(default=None, validator=optional_str_or_Path, converter=maybe_path)
     anytone_fm_broadcast = attr.ib(default=None, validator=optional_str_or_Path, converter=maybe_path)
+    anytone_options = attr.ib(factory=dict, converter=dict)
     digital_contacts_friends = attr.ib(factory=tuple, converter=tuple)
     digital_contacts_states = attr.ib(default=None)
     digital_contacts_fcc_names = attr.ib(
@@ -700,6 +702,7 @@ class CodeplugRecipe:
                     base,
                     append_dir_and_create(self.output_dir, "anytone_json", model["json_folder"]),
                     friends=self.digital_contacts_friends,
+                    options=self.anytone_options,
                 )
 
     def digital_contacts(self, kind):

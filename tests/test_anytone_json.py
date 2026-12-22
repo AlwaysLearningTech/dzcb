@@ -552,3 +552,11 @@ def test_settings_must_be_read_from_radio(tmp_path, csv_dir):
     with pytest.raises(ValueError, match="band plan 0"):
         anytone_json.csv_to_anytone_json(csv_dir, blank, tmp_path / "json")
     assert not (tmp_path / "settings").exists()
+
+
+def test_options_override(csv_dir, base_dir, tmp_path):
+    out = anytone_json.csv_to_anytone_json(csv_dir, base_dir, tmp_path / "json", options={"Beep": "1", "Work_Zone1": 0})
+    out = tmp_path / "json"
+    assert read_json_records(out / "option.json") == [{"Beep": "1", "Work_Zone1": "0"}]
+    with pytest.raises(ValueError, match="no Optional Setting Nope"):
+        anytone_json.csv_to_anytone_json(csv_dir, base_dir, tmp_path / "json2", options={"Nope": "1"})

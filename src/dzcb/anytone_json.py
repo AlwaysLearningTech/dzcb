@@ -688,7 +688,17 @@ def check_radio_read(base_dir):
         )
 
 
-def csv_to_anytone_json(csv_dir, base_dir, output_dir, friends=()):
+def set_options(path, options, model_type="the radio"):
+    """Override Optional Settings in an option.json: {key: value}. Unknown keys are an error, so a typo or a key another model names differently isn't silently ignored."""
+    records = read_json_records(path)
+    unknown = sorted(k for k in options if k not in records[0])
+    if unknown:
+        raise ValueError("{} has no Optional Setting {}".format(model_type, ", ".join(unknown)))
+    records[0].update({k: str(v) for k, v in options.items()})
+    write_json_records(path, records)
+
+
+def csv_to_anytone_json(csv_dir, base_dir, output_dir, friends=(), options=None):
     """
     Write a CPS JSON codeplug to output_dir from a CSV codeplug in csv_dir,
     for the model in the base's machine.json. base_dir is a JSON export or
@@ -701,6 +711,8 @@ def csv_to_anytone_json(csv_dir, base_dir, output_dir, friends=()):
     one and the model's JSON has a contact table (890, 878), and so does the
     890's NXDN list; the 578's stays CSV. Contacts whose callsign is in friends are
     marked as friends.
+
+    options ({option.json key: value}) overrides those Optional Settings, so every radio gets the same value; a key the model's option.json doesn't have is an error.
     """
     base_dirs = _base_dirs(base_dir)
     csv_dir, output_dir = Path(csv_dir), Path(output_dir)
@@ -784,6 +796,8 @@ def csv_to_anytone_json(csv_dir, base_dir, output_dir, friends=()):
         for path in d.iterdir():
             if path.is_file() and (path.suffix.lower() in (".json", ".lstj")):
                 shutil.copyfile(path, output_dir / path.name)
+    if options:
+        set_options(output_dir / OPTIONS_JSON, options, model_type)
     write_json_records(output_dir / CHANNELS_JSON, channels + vfos)
     write_json_records(output_dir / TALKGROUPS_JSON, [talkgroup_to_json(r) for r in talkgroup_rows])
     write_json_records(output_dir / ZONES_JSON, zones)
