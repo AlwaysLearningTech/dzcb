@@ -303,7 +303,7 @@ class CodeplugRecipe:
         regular expressions (matched from the start, case ignored); the first
         default whose zone pattern matches and that has a matching channel
         wins. Zones without one start on their first channel.
-    :param anytone_options: {option.json key: value} Optional Settings set the same on every Anytone JSON codeplug (e.g. {"Beep": "0"}), overriding the settings base; a key a model doesn't have is an error.
+    :param anytone_options: {option.json key: value} Optional Settings set the same on every Anytone JSON codeplug (e.g. {"Beep": "0"}), overriding the settings base (option.json or Cur_Opt_Ex.json); a key a model has in neither is logged and skipped.
     :param digital_contacts_friends: callsigns marked as friends in the JSON
         codeplugs' digital contact lists.
     :param digital_contacts_states: sequence of US states / Canadian provinces

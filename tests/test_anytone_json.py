@@ -554,9 +554,12 @@ def test_settings_must_be_read_from_radio(tmp_path, csv_dir):
     assert not (tmp_path / "settings").exists()
 
 
-def test_options_override(csv_dir, base_dir, tmp_path):
-    out = anytone_json.csv_to_anytone_json(csv_dir, base_dir, tmp_path / "json", options={"Beep": "1", "Work_Zone1": 0})
+def test_options_override(csv_dir, base_dir, tmp_path, caplog):
+    write_json_records(base_dir / "Cur_Opt_Ex.json", [{"SmsFormat": "0", "AnaMic": "3"}])
     out = tmp_path / "json"
+    anytone_json.csv_to_anytone_json(
+        csv_dir, base_dir, out, options={"Beep": "1", "Work_Zone1": 0, "SmsFormat": "2", "Nope": "1"}
+    )
     assert read_json_records(out / "option.json") == [{"Beep": "1", "Work_Zone1": "0"}]
-    with pytest.raises(ValueError, match="no Optional Setting Nope"):
-        anytone_json.csv_to_anytone_json(csv_dir, base_dir, tmp_path / "json2", options={"Nope": "1"})
+    assert read_json_records(out / "Cur_Opt_Ex.json") == [{"SmsFormat": "2", "AnaMic": "3"}]
+    assert "no Optional Setting Nope" in caplog.text

@@ -688,14 +688,29 @@ def check_radio_read(base_dir):
         )
 
 
-def set_options(path, options, model_type="the radio"):
-    """Override Optional Settings in an option.json: {key: value}. Unknown keys are an error, so a typo or a key another model names differently isn't silently ignored."""
-    records = read_json_records(path)
-    unknown = sorted(k for k in options if k not in records[0])
-    if unknown:
-        raise ValueError("{} has no Optional Setting {}".format(model_type, ", ".join(unknown)))
-    records[0].update({k: str(v) for k, v in options.items()})
-    write_json_records(path, records)
+OPTIONS_EX_JSON = "Cur_Opt_Ex.json"
+
+
+def set_options(output_dir, options, model_type="the radio"):
+    """
+    Override Optional Settings in a JSON codeplug: {key: value}, set in option.json or, for the settings CPS keeps there, Cur_Opt_Ex.json (SMS format, colours, ...). A key neither file has is logged and skipped: the 878's CPS 4.01 beta exports Cur_Opt_Ex.json empty, so those settings can't be set on it this way.
+    """
+    output_dir = Path(output_dir)
+    left = {k: str(v) for k, v in options.items()}
+    for name in (OPTIONS_JSON, OPTIONS_EX_JSON):
+        path = output_dir / name
+        records = read_json_records(path) if path.exists() and path.stat().st_size else []
+        if not records:
+            continue
+        found = {k: v for k, v in left.items() if k in records[0]}
+        if found:
+            records[0].update(found)
+            write_json_records(path, records)
+            for k in found:
+                del left[k]
+    if left:
+        logger.warning("%s has no Optional Setting %s; not set", model_type, ", ".join(sorted(left)))
+    return left
 
 
 def csv_to_anytone_json(csv_dir, base_dir, output_dir, friends=(), options=None):
@@ -712,7 +727,7 @@ def csv_to_anytone_json(csv_dir, base_dir, output_dir, friends=(), options=None)
     890's NXDN list; the 578's stays CSV. Contacts whose callsign is in friends are
     marked as friends.
 
-    options ({option.json key: value}) overrides those Optional Settings, so every radio gets the same value; a key the model's option.json doesn't have is an error.
+    options ({key: value}) overrides those Optional Settings (option.json or Cur_Opt_Ex.json), so every radio gets the same value; a key the model has in neither is logged and skipped.
     """
     base_dirs = _base_dirs(base_dir)
     csv_dir, output_dir = Path(csv_dir), Path(output_dir)
@@ -797,7 +812,7 @@ def csv_to_anytone_json(csv_dir, base_dir, output_dir, friends=(), options=None)
             if path.is_file() and (path.suffix.lower() in (".json", ".lstj")):
                 shutil.copyfile(path, output_dir / path.name)
     if options:
-        set_options(output_dir / OPTIONS_JSON, options, model_type)
+        set_options(output_dir, options, model_type)
     write_json_records(output_dir / CHANNELS_JSON, channels + vfos)
     write_json_records(output_dir / TALKGROUPS_JSON, [talkgroup_to_json(r) for r in talkgroup_rows])
     write_json_records(output_dir / ZONES_JSON, zones)
