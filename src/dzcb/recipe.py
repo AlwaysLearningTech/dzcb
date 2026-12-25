@@ -280,6 +280,9 @@ class CodeplugRecipe:
         written to anytone_json/<model>: dzcb's channels, zones, scan lists,
         talkgroups and GPS roaming, with every other setting copied from the
         settings.
+    :param anytone_json_only: if True, a model with a JSON codeplug gets no CSV
+        codeplug in anytone/<model>. The few CSVs to import after the JSON are
+        in anytone_json/<model>/csv either way.
     :param anytone_channel_overrides: Anytone channel settings dzcb has no
         field for, as dicts: "set" holds channel CSV columns and values (e.g.
         {"APRS RX": "On", "Busy Lock/TX Permit": "Channel Free"}) for the
@@ -381,6 +384,7 @@ class CodeplugRecipe:
     anytone_json_base = attr.ib(
         default=None, validator=optional_str_or_Path, converter=maybe_path
     )
+    anytone_json_only = attr.ib(default=False, validator=required_bool, converter=bool)
     anytone_channel_overrides = attr.ib(factory=tuple, converter=tuple)
     anytone_zone_defaults = attr.ib(factory=tuple, converter=tuple)
     anytone_am_airband = attr.ib(default=None, validator=optional_str_or_Path, converter=maybe_path)
@@ -704,6 +708,8 @@ class CodeplugRecipe:
                     friends=self.digital_contacts_friends,
                     options=self.anytone_options,
                 )
+                if self.anytone_json_only:
+                    shutil.rmtree(csv_dir)
 
     def digital_contacts(self, kind):
         """

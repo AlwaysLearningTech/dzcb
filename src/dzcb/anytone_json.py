@@ -73,7 +73,16 @@ GENERATED = (
 
 MACHINE_JSON = "machine.json"
 
-# What differs between the models, keyed by machine.json "type"
+# Alert tones, five steps of frequency and duration each: ToneTip_<letter>.json, in the column order of AlertTone.CSV (Freq11 ... Time55)
+ALERT_TONE_CSV = "AlertTone.CSV"
+ALERT_TONES = ("S", "E", "O", "A", "B")
+ALERT_TONE_STEPS = 5
+# Folder in a JSON codeplug with the CSVs to import after it
+IMPORT_CSV_FOLDER = "csv"
+# The call sign in CPS's factory APRS settings
+FACTORY_APRS_CALL = "BG6LKK"
+
+# What differs between the models, keyed by machine.json "type". import_csvs are the CSVs to import after the JSON, because the CPS JSON import gets those tables wrong (zone members left over from the radio's old zones, GPS roaming radii and minutes, alert tone frequencies) or the JSON has no place for them.
 MODELS = {
     "D890UV": dict(
         talkgroups_csv="DMRTalkGroups.CSV",
@@ -95,6 +104,8 @@ MODELS = {
         # dzcb CSV codeplugs to convert, first found wins, and the JSON output folder
         csv_models=("890_1_05", "890_1_03"),
         json_folder="890_1_06",
+        # FM.CSV: the JSON has no FM station names
+        import_csvs=("DMRZone.CSV", "GPSRoaming.CSV", "AlertTone.CSV", "FM.CSV"),
     ),
     "D578UV": dict(
         talkgroups_csv="ContactTalkGroups.CSV",
@@ -109,6 +120,8 @@ MODELS = {
         raw_offsets=False,
         csv_models=("578_1_22",),
         json_folder="578_1_22",
+        # its CPS has no AlertTone.CSV
+        import_csvs=("Zone.CSV", "GPSRoaming.CSV", "DigitalContactList.CSV"),
     ),
     # 878 CPS 4.01 (beta; 4.00 has no JSON)
     "D878UV": dict(
@@ -126,6 +139,7 @@ MODELS = {
         scan_holds=False,
         csv_models=("878_4_00",),
         json_folder="878_4_01",
+        import_csvs=("Zone.CSV", "GPSRoaming.CSV", "AlertTone.CSV"),
     ),
 }
 DEFAULT_MODEL = "D890UV"
@@ -688,6 +702,16 @@ def check_radio_read(base_dir):
         )
 
 
+def warn_factory_aprs(base_dir):
+    """Warn when the settings hold the factory APRS call sign: the radio would beacon as someone else."""
+    path = _base_file(_base_dirs(base_dir), "APRS_Information.json")
+    records = read_json_records(path) if path else []
+    if records and (records[0].get("SourceAdd") or "").strip().upper() == FACTORY_APRS_CALL:
+        logger.warning("%s has the factory APRS call sign %s: set your own before transmitting", path, FACTORY_APRS_CALL)
+        return True
+    return False
+
+
 OPTIONS_EX_JSON = "Cur_Opt_Ex.json"
 
 
@@ -713,6 +737,51 @@ def set_options(output_dir, options, model_type="the radio"):
     return left
 
 
+def write_alert_tones(path, json_dir):
+    """
+    Write AlertTone.CSV from a JSON codeplug's ToneTip tables, byte for byte as CPS exports it (one row, a comma after the last column). Returns False, writing nothing, when a table is missing or every frequency is 0, which is what a CPS JSON import leaves behind.
+    """
+    header, values = [], []
+    for group, letter in enumerate(ALERT_TONES, 1):
+        table = Path(json_dir) / "ToneTip_{}.json".format(letter)
+        steps = read_json_records(table) if table.exists() else []
+        if len(steps) != ALERT_TONE_STEPS:
+            logger.warning("%s doesn't hold %d alert tone steps; no %s", table, ALERT_TONE_STEPS, ALERT_TONE_CSV)
+            return False
+        for step, tone in enumerate(steps, 1):
+            header += ["Freq{}{}".format(group, step), "Time{}{}".format(group, step)]
+            values += [tone["Freq"], tone["Time"]]
+    if not any(int(v) for v in values[::2]):
+        logger.warning("Every alert tone frequency in '%s' is 0; no %s", json_dir, ALERT_TONE_CSV)
+        return False
+    Path(path).write_bytes(
+        "".join("".join('"{}",'.format(v) for v in row) + NEWLINE for row in (header, values)).encode(ENCODING)
+    )
+    return True
+
+
+def write_import_csvs(csv_dir, json_dir, model):
+    """
+    Put the CSVs to import after a JSON codeplug (the model's import_csvs) in its csv folder: AlertTone.CSV from the JSON, the others copied from the CSV codeplug when it has them. Files from an earlier build are removed.
+    """
+    csv_dir, json_dir = Path(csv_dir), Path(json_dir)
+    folder = json_dir / IMPORT_CSV_FOLDER
+    folder.mkdir(parents=True, exist_ok=True)
+    for stale in folder.glob("*.CSV"):
+        stale.unlink()
+    written = []
+    for name in model["import_csvs"]:
+        if name == ALERT_TONE_CSV:
+            if not write_alert_tones(folder / name, json_dir):
+                continue
+        elif (csv_dir / name).exists():
+            shutil.copyfile(csv_dir / name, folder / name)
+        else:
+            continue
+        written.append(name)
+    return written
+
+
 def csv_to_anytone_json(csv_dir, base_dir, output_dir, friends=(), options=None):
     """
     Write a CPS JSON codeplug to output_dir from a CSV codeplug in csv_dir,
@@ -728,12 +797,15 @@ def csv_to_anytone_json(csv_dir, base_dir, output_dir, friends=(), options=None)
     marked as friends.
 
     options ({key: value}) overrides those Optional Settings (option.json or Cur_Opt_Ex.json), so every radio gets the same value; a key the model has in neither is logged and skipped.
+
+    The CSVs to import after the JSON (see write_import_csvs) go in output_dir/csv.
     """
     base_dirs = _base_dirs(base_dir)
     csv_dir, output_dir = Path(csv_dir), Path(output_dir)
     if not any(list(d.glob("*.LSTJ")) for d in base_dirs):
         raise ValueError("{} is not a CPS JSON export (no .LSTJ index)".format(", ".join(map(str, base_dirs))))
     check_radio_read(base_dirs)
+    warn_factory_aprs(base_dirs)
     model_type = read_model(base_dirs)
     try:
         model = MODELS[model_type]
@@ -836,6 +908,7 @@ def csv_to_anytone_json(csv_dir, base_dir, output_dir, friends=(), options=None)
             write_json_records(output_dir / AM_ZONES_JSON, zones_am)
             write_json_records(output_dir / AM_ZONE_MEMBERS_JSON, members_am)
             write_json_records(output_dir / AM_ZONE_SCAN_JSON, scans_am)
+    write_import_csvs(csv_dir, output_dir, model)
     logger.info(
         "Wrote Anytone %s JSON codeplug to '%s': %d channels, %d zones, %d scan lists, "
         "%d talkgroups, %d digital contacts; settings from '%s'",
@@ -936,6 +1009,7 @@ def extract_settings(export_dir, settings_dir, keep_shared=False):
     if not _is_export(export_dir):
         raise ValueError("{} is not a CPS JSON export (no .LSTJ index)".format(export_dir))
     check_radio_read(export_dir)
+    warn_factory_aprs(export_dir)
     model_type = read_model(export_dir)
     settings_dir.mkdir(parents=True, exist_ok=True)
 
@@ -990,10 +1064,81 @@ def extract_settings(export_dir, settings_dir, keep_shared=False):
     return sorted(models[model_type])
 
 
+def _zone_members(folder):
+    members = {}
+    for r in read_json_records(folder / ZONE_MEMBERS_JSON):
+        members.setdefault(r["zoneId"], []).append(r["CH_Index"])
+    return members
+
+
+def _comparable(name, records):
+    """Records without differences that mean nothing: unused GPS rows, and offsets CPS writes unrounded."""
+    if name == GPS_ROAMING_JSON:
+        return [r for r in records if r.get("OnOff") == "1"]
+    if name == CHANNELS_JSON:
+        return [
+            dict(r, Offset_Fre=_mhz(r["Offset_Fre"]) if r.get("Offset_Fre") else r.get("Offset_Fre"))
+            for r in records
+            if int(r["ID"]) < VFO_FIRST_ID
+        ]
+    return records
+
+
+def compare_export(json_dir, export_dir, examples=5):
+    """
+    What CPS changed when it imported a JSON codeplug: compare the build's folder with a JSON export made after the import. Returns lines of text, none when everything arrived.
+
+    Zones are reported by member list. CPS overwrites a zone only as far as the new list goes, so a zone that was longer before the import keeps its old last members, which now point at unrelated channels.
+    """
+    json_dir, export_dir = Path(json_dir), Path(export_dir)
+    if read_model(json_dir) != read_model(export_dir):
+        raise ValueError("{} is a {}, {} a {}".format(json_dir, read_model(json_dir), export_dir, read_model(export_dir)))
+    report = []
+
+    names = {z["ID"]: z["ZoneName"] for z in read_json_records(json_dir / ZONES_JSON)}
+    built, got = _zone_members(json_dir), _zone_members(export_dir)
+    leftover = {
+        z: len(got[z]) - len(m) for z, m in built.items() if len(got.get(z, ())) > len(m) and got[z][: len(m)] == m
+    }
+    changed = [z for z, m in built.items() if z not in leftover and got.get(z) != m]
+    extra = [z for z in got if z not in built]
+    if leftover:
+        report.append("{} zones kept channels from the zones the radio had before:".format(len(leftover)))
+        report += ["  {}: {} extra".format(names[z], n) for z, n in leftover.items()]
+    if changed:
+        report.append("{} zones have other channels: {}".format(len(changed), ", ".join(names[z] for z in changed)))
+    if extra:
+        report.append("{} zones aren't in the build".format(len(extra)))
+
+    for path in sorted(json_dir.glob("*.json")):
+        name = path.name
+        if name == ZONE_MEMBERS_JSON:
+            continue
+        other = export_dir / name
+        if not other.exists():
+            report.append("{}: not in the export".format(name))
+            continue
+        a, b = _comparable(name, read_json_records(path)), _comparable(name, read_json_records(other))
+        if len(a) != len(b):
+            report.append("{}: {} records, {} in the export".format(name, len(a), len(b)))
+        fields = {}
+        for ix, (x, y) in enumerate(zip(a, b), 1):
+            for key in x:
+                # a zone's count follows its members, reported above
+                if name == ZONES_JSON and key == "CH_Count":
+                    continue
+                if x[key] != y.get(key):
+                    fields.setdefault(key, []).append("{}: {} -> {}".format(ix, x[key] or "''", y.get(key) or "''"))
+        for key, diffs in fields.items():
+            more = " and {} more".format(len(diffs) - examples) if len(diffs) > examples else ""
+            report.append("{} {}: record {}{}".format(name, key, ", ".join(diffs[:examples]), more))
+    return report
+
+
 def main(argv=None):
     import argparse
 
-    parser = argparse.ArgumentParser(description="Anytone CPS 1.06 JSON codeplugs")
+    parser = argparse.ArgumentParser(description="Anytone CPS JSON codeplugs")
     sub = parser.add_subparsers(dest="command", required=True)
     build = sub.add_parser("build", help="convert an 890 CSV codeplug to a JSON codeplug")
     build.add_argument("csv_dir", help="directory of 890 or 578 CSV files (Channel.CSV, ...)")
@@ -1011,10 +1156,16 @@ def main(argv=None):
         action="store_true",
         help="files already shared in settings_dir/common keep their shared version, not the export's",
     )
+    check = sub.add_parser("check", help="after importing a JSON codeplug, list what the CPS changed")
+    check.add_argument("json_dir", help="the JSON codeplug that was imported")
+    check.add_argument("export_dir", help="a CPS JSON export made after the import")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO)
     if args.command == "build":
         csv_to_anytone_json(args.csv_dir, args.base_dir, args.output_dir)
+    elif args.command == "check":
+        report = compare_export(args.json_dir, args.export_dir)
+        print("\n".join(report) or "The export matches the build")
     else:
         extract_settings(args.export_dir, args.settings_dir, keep_shared=args.keep_shared)
 

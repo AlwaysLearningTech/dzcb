@@ -4,6 +4,7 @@ exports of one codeplug in both CSV and JSON; the rows here are made up.
 """
 import csv
 import json
+import shutil
 
 import attr
 import pytest
@@ -563,3 +564,58 @@ def test_options_override(csv_dir, base_dir, tmp_path, caplog):
     assert read_json_records(out / "option.json") == [{"Beep": "1", "Work_Zone1": "0"}]
     assert read_json_records(out / "Cur_Opt_Ex.json") == [{"SmsFormat": "2", "AnaMic": "3"}]
     assert "no Optional Setting Nope" in caplog.text
+
+
+ALERT_TONE_HEADER = "".join('"Freq{0}{1}","Time{0}{1}",'.format(g, s) for g in range(1, 6) for s in range(1, 6))
+
+
+def add_alert_tones(folder, freq="700"):
+    for letter in "SEOAB":
+        steps = [{"Freq": freq, "Time": "150"}] + [{"Freq": "0", "Time": "0"}] * 4
+        write_json_records(folder / "ToneTip_{}.json".format(letter), steps)
+
+
+def test_import_csvs(csv_dir, base_dir, tmp_path):
+    """Only the tables a CPS JSON import gets wrong come along as CSV; AlertTone.CSV has CPS's trailing commas."""
+    add_alert_tones(base_dir)
+    (tmp_path / "json" / "csv").mkdir(parents=True)
+    (tmp_path / "json" / "csv" / "Channel.CSV").write_text("from an earlier build")
+    out = anytone_json.csv_to_anytone_json(csv_dir, base_dir, tmp_path / "json") / "csv"
+    assert sorted(p.name for p in out.iterdir()) == ["AlertTone.CSV", "DMRZone.CSV", "GPSRoaming.CSV"]
+    tone = '"700","150",' + '"0","0",' * 4
+    assert (out / "AlertTone.CSV").read_bytes() == (ALERT_TONE_HEADER + "\r\n" + tone * 5 + "\r\n").encode()
+    assert (out / "DMRZone.CSV").read_bytes() == (csv_dir / "DMRZone.CSV").read_bytes()
+
+
+def test_no_alert_tones_from_a_zeroed_export(base_dir, tmp_path):
+    add_alert_tones(base_dir, freq="0")
+    assert not anytone_json.write_alert_tones(tmp_path / "AlertTone.CSV", base_dir)
+    assert not (tmp_path / "AlertTone.CSV").exists()
+
+
+def test_factory_aprs_call_warns(base_dir, caplog):
+    write_json_records(base_dir / "APRS_Information.json", [{"SourceAdd": "BG6LKK"}])
+    assert anytone_json.warn_factory_aprs(base_dir)
+    assert "factory APRS call sign" in caplog.text
+    write_json_records(base_dir / "APRS_Information.json", [{"SourceAdd": "N0CALL"}])
+    assert not anytone_json.warn_factory_aprs(base_dir)
+
+
+def test_compare_export(json_dir, tmp_path, capsys):
+    export_dir = tmp_path / "export"
+    shutil.copytree(json_dir, export_dir)
+    assert anytone_json.compare_export(json_dir, export_dir) == []
+    # as CPS leaves it: a zone keeps old members past the new list, and a radius is lost
+    zone = read_json_records(json_dir / "zones.json")[0]
+    members = read_json_records(export_dir / "zoness.json")
+    members.insert(int(zone["CH_Count"]), {"zoneId": zone["ID"], "CH_Index": "2"})
+    write_json_records(export_dir / "zoness.json", members)
+    gps = read_json_records(export_dir / "STR_ZONE_BARS.json")
+    gps[0]["Radius"] = "0"
+    write_json_records(export_dir / "STR_ZONE_BARS.json", gps[:1])
+    anytone_json.main(["check", str(json_dir), str(export_dir)])
+    assert capsys.readouterr().out.splitlines() == [
+        "1 zones kept channels from the zones the radio had before:",
+        "  {}: 1 extra".format(zone["ZoneName"]),
+        "STR_ZONE_BARS.json Radius: record 1: 65535 -> 0",
+    ]
