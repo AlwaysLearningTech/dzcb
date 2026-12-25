@@ -19,6 +19,9 @@ following format.
   * Talkgroups__name-%Y-%m-%d.csv
     * Provides talkgroup name/number mapping
     * "name" in the filename should match with an associated Digital-Repeaters CSV
+  * YSF__name-%Y-%m-%d.csv
+    * System Fusion (C4FM) simplex and repeater frequencies. This is a dzcb
+      extension to the format. Like Analog, the "name" is not used.
 """
 import csv
 import logging
@@ -27,6 +30,7 @@ from pathlib import Path
 import attr
 
 from dzcb.model import (
+    AdmitCriteria,
     AnalogChannel,
     Codeplug,
     Contact,
@@ -35,6 +39,8 @@ from dzcb.model import (
     GroupList,
     ScanList,
     Talkgroup,
+    YSFChannel,
+    YSFVoice,
     Zone,
 )
 import dzcb.tone
@@ -54,6 +60,10 @@ TX_FREQ = "TX Freq"
 CTCSS_DECODE = "CTCSS Decode"
 CTCSS_ENCODE = "CTCSS Encode"
 TX_PROHIBIT = "TX Prohibit"
+TX_PERMIT = "TX Permit"
+TX_DGID = "TX DG-ID"
+RX_DGID = "RX DG-ID"
+VOICE = "Voice"
 ANALOG_CSV_FIELDS = [
     ZONE,
     CHANNEL_NAME,
@@ -69,7 +79,10 @@ ANALOG_CSV_FIELDS = [
 
 def Talkgroups_map_from_csv(talkgroups_csv):
     talkgroups_by_name = {}
-    for tg_name, tg_id in csv.reader(talkgroups_csv):
+    for row in csv.reader(talkgroups_csv):
+        if not any(cell.strip() for cell in row):
+            continue  # blank line
+        tg_name, tg_id = row[:2]
         ct_type = ContactType.GROUP
         if tg_id.endswith(("P", "p")):
             tg_id = tg_id[:-1]
@@ -95,10 +108,22 @@ def Codeplug_from_zone_dicts(zone_dicts):
     scanlists = list()
     zones = list()
 
+    grouplist_contacts = {}
+
     def update_static_talkgroups(ch):
         contacts.update(ch.static_talkgroups)
+        name = "{} TGS".format(ch.code or ch.name[:5])
+        members = tuple(ch.static_talkgroups)
+        # Outputs refer to a group list by name, so two repeaters with
+        # different talkgroups can't share one
+        if grouplist_contacts.get(name, members) != members:
+            name = unique_name(
+                name,
+                {n for n, m in grouplist_contacts.items() if m != members},
+            )
+        grouplist_contacts[name] = members
         grouplist = GroupList(
-            name="{} TGS".format(ch.code or ch.name[:5]),
+            name=name,
             contacts=ch.static_talkgroups,
         )
         grouplists.append(grouplist)
@@ -125,6 +150,11 @@ def Codeplug_from_zone_dicts(zone_dicts):
             # unique suffix
             while all_channels.get(ch.short_name) not in (ch, None):
                 ch = attr.evolve(ch, dedup_key=ch._dedup_key + 1)
+            stored_ch = all_channels.get(ch.short_name)
+            if stored_ch is not None:
+                # the same channel in another zone: only one copy is kept in
+                # Codeplug.channels, so share its identity with the others
+                ch = attr.evolve(ch, uid=stored_ch._uid)
             all_channels[ch.short_name] = ch
             updated_channels.append(ch)
         scanlists.append(attr.evolve(zscanlist, channels=updated_channels))
@@ -137,12 +167,20 @@ def Codeplug_from_zone_dicts(zone_dicts):
         )
     channels.extend(all_channels.values())
     return Codeplug(
-        contacts=sorted(list(contacts), key=lambda c: c.name),
+        # `contacts` is a set, so sort by everything that can differ. Otherwise a
+        # talkgroup on both timeslots changes places from one run to the next.
+        contacts=sorted(
+            contacts, key=lambda c: (c.name, c.timeslot.value, c.dmrid, c.kind.value)
+        ),
         channels=channels,
         grouplists=grouplists,
         scanlists=sorted(list(scanlists), key=lambda s: s.name),
         zones=sorted(zones, key=lambda z: z.name),
     )
+
+
+def _is_on(value):
+    return (value or "").strip().lower() in ("on", "yes", "true", "1")
 
 
 def Analog_from_csv(analog_repeaters_csv):
@@ -154,7 +192,8 @@ def Analog_from_csv(analog_repeaters_csv):
             zname, found, code = zname.partition(";")
             name = r[CHANNEL_NAME]
             frequency = float(r[RX_FREQ])
-            offset = round(float(r[TX_FREQ]) - frequency, 1)
+            # the model rounds this to 10 Hz, which keeps odd splits such as 5.05 MHz
+            offset = float(r[TX_FREQ]) - frequency
             power = r[POWER]
             bandwidth = r[BANDWIDTH].rstrip("K")
             tone_encode = (
@@ -163,12 +202,7 @@ def Analog_from_csv(analog_repeaters_csv):
             tone_decode = (
                 r[CTCSS_DECODE] if r[CTCSS_DECODE].lower() not in ("off", "") else None
             )
-            rx_only = (r.get(TX_PROHIBIT) or "").strip().lower() in (
-                "on",
-                "yes",
-                "true",
-                "1",
-            )
+            rx_only = _is_on(r.get(TX_PROHIBIT))
             zones.setdefault(zname, []).append(
                 AnalogChannel(
                     name=name,
@@ -184,6 +218,38 @@ def Analog_from_csv(analog_repeaters_csv):
             )
         except ValueError as ve:
             logger.info("Skipping channel {} / {}: {}".format(zname, name, ve))
+    return zones
+
+
+def YSF_from_csv(ysf_csv):
+    """
+    Read a YSF file. Zone, Channel Name, RX Freq and TX Freq are required; the
+    other columns may be blank or missing.
+
+    :param ysf_csv: iterable of CSV lines
+    :return: dict of zone_name -> list of YSFChannel
+    """
+    zones = {}
+    for r in csv.DictReader(ysf_csv):
+        zname, _, code = r[ZONE].partition(";")
+        name = r[CHANNEL_NAME]
+        try:
+            frequency = float(r[RX_FREQ])
+            channel = YSFChannel(
+                name=name,
+                code=code or None,
+                frequency=frequency,
+                offset=float(r[TX_FREQ]) - frequency,
+                power=(r.get(POWER) or "").strip() or "High",
+                rx_only=_is_on(r.get(TX_PROHIBIT)),
+                tx_dgid=(r.get(TX_DGID) or "").strip() or 0,
+                rx_dgid=(r.get(RX_DGID) or "").strip() or 0,
+                voice=(r.get(VOICE) or "").strip().upper() or YSFVoice.DN,
+            )
+        except ValueError as ve:
+            logger.warning("Skipping YSF channel %s / %s: %s", zname, name, ve)
+            continue
+        zones.setdefault(zname, []).append(channel)
     return zones
 
 
@@ -208,7 +274,7 @@ def DigitalRepeaters_from_k7abd_csv(digital_repeaters_csv, talkgroups_by_name):
                 zname,
             )
             continue
-        offset = round(float(r.pop("TX Freq")) - frequency, 1)
+        offset = float(r.pop("TX Freq")) - frequency
         color_code = r.pop("Color Code")
         power = r.pop("Power")
         talkgroups = []
@@ -247,6 +313,28 @@ def DigitalRepeaters_from_k7abd_csv(digital_repeaters_csv, talkgroups_by_name):
         yield repeater
 
 
+def _admit_criteria(tx_permit, channel_name):
+    """
+    Convert a "TX Permit" cell to AdmitCriteria, ignoring case and extra spaces.
+
+    A missing column or blank cell means "Same Color Code". So does an unknown
+    value, with a warning.
+    """
+    value = (tx_permit or "").strip()
+    if not value:
+        return AdmitCriteria.SAME_COLOR
+    for criteria in AdmitCriteria:
+        if criteria.value.lower() == value.lower():
+            return criteria
+    logger.warning(
+        "%r has unknown TX Permit %r. Using %r.",
+        channel_name,
+        tx_permit,
+        AdmitCriteria.SAME_COLOR.value,
+    )
+    return AdmitCriteria.SAME_COLOR
+
+
 def DigitalChannels_from_k7abd_csv(digital_others_csv, talkgroups_by_name):
     """
     read a Digital-Others files and yield DigitalChannel
@@ -259,13 +347,19 @@ def DigitalChannels_from_k7abd_csv(digital_others_csv, talkgroups_by_name):
     csvr = csv.DictReader(digital_others_csv)
     for r in csvr:
         _ = r.pop("Comment", None)
-        zname, found, code = r.pop("Zone Name", r.pop("Zone")).partition(";")
+        zname = r.pop("Zone Name", None)
+        if zname is None:
+            zname = r.pop("Zone")
+        else:
+            r.pop("Zone", None)
+        zname, found, code = zname.partition(";")
         name = r.pop("Channel Name")
         frequency = float(r.pop("RX Freq"))
-        offset = round(float(r.pop("TX Freq")) - frequency, 1)
+        offset = float(r.pop("TX Freq")) - frequency
         color_code = r.pop("Color Code")
         power = r.pop("Power")
         tg_name = r.pop("Talk Group")
+        admit_criteria = _admit_criteria(r.pop(TX_PERMIT, None), name)
         try:
             talkgroup = Talkgroup.from_contact(
                 talkgroups_by_name[tg_name],
@@ -288,6 +382,7 @@ def DigitalChannels_from_k7abd_csv(digital_others_csv, talkgroups_by_name):
                 color_code=color_code,
                 power=power,
                 talkgroup=talkgroup,
+                admit_criteria=admit_criteria,
             )
         )
     return zones
@@ -314,12 +409,19 @@ def update_zones_channels(zones_dict, in_zones, log_filename=None, merge=False):
     :param log_filename: used for logging only
     :param merge: append channels to an existing zone of the same name
         instead of adding a renamed copy (e.g. an analog and a digital file
-        contributing to one mixed zone)
+        contributing to one mixed zone), skipping channels it already has
     """
     _log_zones_channels(in_zones, log_filename)
     for zname, zchannels in in_zones.items():
         if merge and zname in zones_dict:
-            zones_dict[zname] = tuple(zones_dict[zname]) + tuple(zchannels)
+            # Channel equality ignores the name, so compare that too
+            merged = list(zones_dict[zname])
+            seen = {(ch.name, ch) for ch in merged}
+            for ch in zchannels:
+                if (ch.name, ch) not in seen:
+                    seen.add((ch.name, ch))
+                    merged.append(ch)
+            zones_dict[zname] = tuple(merged)
             continue
         zones_dict[unique_name(zname, zones_dict)] = zchannels
 
@@ -328,8 +430,8 @@ def Codeplug_from_k7abd(input_dir, merge_zones=False):
     """
     :param input_dir: directory on the filesystem containing K7ABD ACB files
     :param merge_zones: combine zones of the same name from different files into
-        one zone, in load order (Analog, Digital-Others, Digital-Repeaters files,
-        each sorted by name); otherwise later ones get a numbered name
+        one zone, in load order (Analog, Digital-Others, Digital-Repeaters, YSF
+        files, each sorted by name); otherwise later ones get a numbered name
     :return: Codeplug
     """
     d = Path(input_dir)
@@ -380,6 +482,14 @@ def Codeplug_from_k7abd(input_dir, merge_zones=False):
                     DigitalRepeaters_from_k7abd_csv(p.read_text().splitlines(), tg_csv)
                 )
             },
+            log_filename=p,
+            merge=merge_zones,
+        )
+        total_files += 1
+    for p in sorted(d.glob("YSF__*.csv")):
+        update_zones_channels(
+            zones,
+            YSF_from_csv(p.read_text().splitlines()),
             log_filename=p,
             merge=merge_zones,
         )

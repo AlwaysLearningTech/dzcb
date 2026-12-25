@@ -22,6 +22,7 @@ import dzcb.gb3gf
 import dzcb.log
 import dzcb.model
 import dzcb.output.dmrconfig
+import dzcb.output.radiofoundry
 import dzcb.repeaterbook
 import dzcb.pnwdigital
 import dzcb.seattledmr
@@ -232,13 +233,13 @@ class CodeplugRecipe:
     :param source_repeaterbook_routes: optional. Path to a route zones CSV (Zone Name, Export,
         band and criteria columns); each Export file in repeaterbook_exports becomes one zone in
         the export's order (e.g. a highway export, in direction of travel).
-    :param merge_zones: optional. Combine same-named zones from different K7ABD files into one
-        zone (analog channels first, then digital), instead of numbering the later ones.
     :param repeaterbook_leads: optional. Path to a pinned leads CSV (Zone Name, Callsign,
         Frequency, optional Input Frequency, PL Tone, TSQ Tone, City, Landmark): those repeaters
         go first in the named proximity or route zones, even if they weren't in the zone.
     :param repeaterbook_exports: optional. Path to a RepeaterBook website "Custom CSV" export, or a
-        folder of them, used for proximity zones when no API token is set.
+        folder of them, used for proximity zones when the RepeaterBook API can't be used.
+    :param merge_zones: optional. Combine same-named zones from different K7ABD files into one
+        zone (analog channels first, then digital), instead of numbering the later ones.
 
     Note: source_k7abd and source_repeaterbook_proximity also accept a sequence of string
     (CSV with newlines)
@@ -322,6 +323,8 @@ class CodeplugRecipe:
         Otherwise a sequence of Path to farnsworth template conf files is expected.
     :param output_gb3gf: if True, target OpenGD77 via GB3BF CSV import tool
         No other models are supported at this time.
+    :param output_radiofoundry: if True, write a YAML codeplug for the RadioFoundry Codeplug Editor.
+        Otherwise a sequence of Path to YAML templates with the radio's own settings is expected.
     """
 
     # input control
@@ -375,6 +378,13 @@ class CodeplugRecipe:
         converter=bool_or_sequence_of_maybe_path,
     )
     output_gb3gf = attr.ib(default=None)
+    output_radiofoundry = attr.ib(
+        default=None,
+        validator=bool_or_sequence_of_Path,
+        converter=bool_or_sequence_of_maybe_path,
+    )
+
+    merge_zones = attr.ib(default=False, validator=required_bool, converter=bool)
 
     anytone_talkgroup_metadata = attr.ib(
         default=False, validator=required_bool, converter=bool
@@ -395,7 +405,6 @@ class CodeplugRecipe:
     digital_contacts_fcc_names = attr.ib(
         default=True, validator=required_bool, converter=bool
     )
-    merge_zones = attr.ib(default=False, validator=required_bool, converter=bool)
 
     # additional options
     repeaterbook_states = attr.ib(default=dzcb.repeaterbook.REPEATERBOOK_DEFAULT_STATES)
@@ -559,7 +568,15 @@ class CodeplugRecipe:
             )
 
     def repeaterbook_routes(self):
-        if not self.source_repeaterbook_routes or not self.repeaterbook_exports:
+        if not self.source_repeaterbook_routes:
+            return
+        exports = dzcb.repeaterbook.exports_path(self.repeaterbook_exports)
+        if not exports:
+            logger.warning(
+                "Skipping RepeaterBook route zones: they need website export CSV files "
+                "(repeaterbook_exports or %s)",
+                dzcb.repeaterbook.REPEATERBOOK_EXPORTS_ENV,
+            )
             return
         routes_csv = cache_user_or_default_text(
             "repeaterbook routes csv",
@@ -574,7 +591,7 @@ class CodeplugRecipe:
             try:
                 pool = list(
                     dzcb.repeaterbook.iter_repeaters(
-                        states=self.repeaterbook_states, exports=self.repeaterbook_exports
+                        states=self.repeaterbook_states, exports=exports
                     )
                 )
             except dzcb.repeaterbook.RepeaterbookAuthMissing:
@@ -582,7 +599,7 @@ class CodeplugRecipe:
         dzcb.repeaterbook.route_zones_to_k7abd(
             input_csv=routes_csv.splitlines(),
             output_dir=self.cache_dir,
-            exports_dir=self.repeaterbook_exports,
+            exports_dir=exports,
             states=self.repeaterbook_states,
             name_format=self.repeaterbook_name_format,
             leads=leads,
@@ -802,11 +819,42 @@ class CodeplugRecipe:
                     output_dir=opengd77_outdir,
                 )
 
+    def radiofoundry(self):
+        if not self.output_radiofoundry:
+            return
+        rf_outdir = append_dir_and_create(self.output_dir, "radiofoundry")
+        if self.output_radiofoundry is True:
+            outputs = [("codeplug.yaml", None)]
+        else:
+            outputs = [
+                (
+                    path.name,
+                    cache_user_or_default_text(
+                        "radiofoundry template",
+                        path,
+                        default_path=None,
+                        cache_dir=self.input_dir,
+                    ),
+                )
+                for path in self.output_radiofoundry
+            ]
+        for name, template in outputs:
+            outfile = rf_outdir / name
+            # one channel per repeater, so this uses the codeplug before expansion
+            outfile.write_text(
+                dzcb.output.radiofoundry.Codeplug_to_radiofoundry_yaml(
+                    self._codeplug, template=template
+                ),
+                encoding="utf-8",
+            )
+            logger.info("Wrote RadioFoundry YAML to '%s'", outfile)
+
     def output(self):
         self.anytone()
         self.dmrconfig()
         self.farnsworth()
         self.gb3gf()
+        self.radiofoundry()
 
     def deinitialize(self):
         dzcb.log.deinit_logging()

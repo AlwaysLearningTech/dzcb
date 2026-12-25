@@ -185,6 +185,12 @@ class Bandwidth(ConvertibleEnum):
             )
         )
 
+class AdmitCriteria(ConvertibleEnum):
+    ALWAYS = "Always"
+    CHANNEL_FREE = "ChannelFree"
+    SAME_COLOR = "Same Color Code"
+    DIFFERENT_COLOR = "Different Color Code"
+
 
 def round_frequency(freq, ndigits=5):
     return round(float(freq), ndigits)
@@ -230,8 +236,12 @@ class Channel:
     _uid = attr.ib(factory=uuid.uuid4, eq=False, repr=False)
 
     def scanlist_name(self, codeplug):
+        """Name of this channel's scanlist, or None if the codeplug hasn't got it"""
         if self.scanlist:
-            return codeplug.lookup(self.scanlist).name
+            try:
+                return codeplug.lookup(self.scanlist).name
+            except KeyError:
+                return None  # excluded, or pruned because it was empty
 
     @property
     def short_name(self):
@@ -316,6 +326,11 @@ class DigitalChannel(Channel):
             member_validator=attr.validators.instance_of(Talkgroup)
         ),
     )
+    admit_criteria = attr.ib(
+        default=AdmitCriteria.SAME_COLOR,
+        validator=attr.validators.instance_of(AdmitCriteria),
+        converter=AdmitCriteria.from_any,
+    )
 
     def from_talkgroups(self, talkgroups, **kwargs):
         """
@@ -339,8 +354,12 @@ class DigitalChannel(Channel):
         ]
 
     def grouplist_name(self, codeplug):
+        """Name of this channel's grouplist, or None if the codeplug hasn't got it"""
         if self.grouplist:
-            return codeplug.lookup(self.grouplist).name
+            try:
+                return codeplug.lookup(self.grouplist).name
+            except KeyError:
+                return None  # excluded, or pruned because it was empty
 
     @property
     def zone_name(self):
@@ -351,6 +370,42 @@ class DigitalChannel(Channel):
         # for old, new in self.name_replacements.items():
         #    name = name.replace(old, new)
         # return name
+
+
+def _dgid_validator(instance, attribute, value):
+    if not 0 <= value <= 99:
+        raise ValueError(
+            "field {!r} for {} must be a DG-ID from 0 to 99, not {}".format(
+                attribute.name, instance.name, value
+            )
+        )
+
+
+class YSFVoice(ConvertibleEnum):
+    """What a YSF channel transmits. Radios receive both."""
+
+    DN = "DN"
+    VW = "VW"
+
+
+@attr.s(frozen=True)
+class YSFChannel(Channel):
+    """
+    A Yaesu System Fusion (C4FM) channel. YSF identifies stations by callsign,
+    so there are no contacts, group lists or timeslots.
+    """
+
+    # fixed bandwidth for digital
+    bandwidth = Bandwidth._125
+    squelch = 0
+    tx_dgid = attr.ib(default=0, validator=_dgid_validator, converter=int)
+    # 0 hears every DG-ID
+    rx_dgid = attr.ib(default=0, validator=_dgid_validator, converter=int)
+    voice = attr.ib(
+        default=YSFVoice.DN,
+        validator=attr.validators.instance_of(YSFVoice),
+        converter=YSFVoice.from_any,
+    )
 
 
 @attr.s(frozen=True)
@@ -513,27 +568,36 @@ class Replacements(Ordering):
     @classmethod
     def from_csv(cls, replacements_csv):
         csvr = csv.DictReader(replacements_csv)
-        f_r_map = {"pattern": {}, "repl": {}}
+        kinds = ("pattern", "repl")
+        f_r_tuples = {}
         for r in csvr:
+            # a pattern and its replacement are on the same row, and an empty
+            # replacement removes the text that the pattern matches
+            row = {}
             for header, item in r.items():
-                if not item:
-                    continue
+                if not header:
+                    continue  # a cell beyond the header row
                 obj, _, f_r = header.partition("_")
                 obj_l = obj.lower()
                 if obj_l not in cls.object_names:
+                    if not item:
+                        continue
                     raise KeyError("{!r} not in {!r}".format(obj, cls.object_names))
-                try:
-                    f_r_map[f_r.lower()].setdefault(obj_l, []).append(item)
-                except KeyError as ke:
+                if f_r.lower() not in kinds:
+                    if not item:
+                        continue
                     raise KeyError(
                         "Expecting one of {!r}, not {}".format(
-                            tuple(f"{obj_l}_{k}" for k in f_r_map),
+                            tuple(f"{obj_l}_{k}" for k in kinds),
                             header,
                         ),
-                    ) from ke
-        f_r_tuples = {}
-        for obj, find_pats in f_r_map["pattern"].items():
-            f_r_tuples[obj] = tuple(zip(find_pats, f_r_map["repl"][obj]))
+                    )
+                row.setdefault(obj_l, {})[f_r.lower()] = item or ""
+            for obj_l, find_replace in row.items():
+                if find_replace.get("pattern"):
+                    f_r_tuples.setdefault(obj_l, []).append(
+                        (find_replace["pattern"], find_replace.get("repl", ""))
+                    )
         return cls(**f_r_tuples)
 
 
@@ -548,10 +612,10 @@ def _channel_resolver(channels, removed=None):
     because one K7ABD Digital-Repeaters row is evolved into a channel per
     talkgroup, and those share a _uid.
 
-    Then fall back to equality. k7abd.Codeplug_from_zone_dicts relies on it:
-    when the same channel (same RF and short name) appears in several zones,
-    Codeplug.channels keeps one copy and the other zones hold equal copies with
-    their own _uid. The fallback is skipped for references whose _uid is in
+    Then fall back to equality, for codeplugs whose containers were built with
+    equal copies of a channel rather than the channel itself.
+    (k7abd.Codeplug_from_zone_dicts gives such copies the same _uid, so they
+    match on identity.) The fallback is skipped for references whose _uid is in
     `removed` (channels a filter excluded), so an excluded channel isn't
     replaced by another repeater with identical RF settings.
     """
@@ -729,7 +793,9 @@ class Codeplug:
                 ordering_list = getattr(ordering, obj_type, None)
                 if ordering_list:
                     munge_result = munge(objects, ordering_list)
-                    if munge_result:
+                    # an empty list is a result too: nothing was included,
+                    # or everything was excluded
+                    if munge_result is not None:
                         cp[obj_type] = munge_result
 
         # keep objects in the include list
@@ -750,6 +816,31 @@ class Codeplug:
                 key=lambda o: o.name,
                 reverse=reverse,
             )
+
+        def order_zone_channels(zones):
+            """
+            Move channels named in the ordering to the front (or end) of their
+            zones. The others keep their order, which may be by distance or
+            talkgroup, rather than following the overall channel list.
+            """
+
+            def _order_channels(channels):
+                if order and order.channels:
+                    channels = _order_filter(channels, order.channels)
+                if reverse_order and reverse_order.channels:
+                    channels = _order_filter(
+                        channels, reverse_order.channels, reverse=True
+                    )
+                return channels
+
+            return [
+                attr.evolve(
+                    zn,
+                    channels_a=_order_channels(zn.channels_a),
+                    channels_b=_order_channels(zn.channels_b),
+                )
+                for zn in zones
+            ]
 
         # regex find and replace
         def _replace_filter(objects, ordering_list):
@@ -796,7 +887,7 @@ class Codeplug:
             return ch
 
         def talkgroup_exists(ch, contact_set):
-            if isinstance(ch, AnalogChannel):
+            if not isinstance(ch, DigitalChannel):
                 return True
             if ch.static_talkgroups:
                 # missing talkgroups will be pruned by `order_static_talkgroups`
@@ -852,9 +943,40 @@ class Codeplug:
         cp["scanlists"] = ScanList.prune_missing_channels(
             cp["scanlists"], cp["channels"], removed
         )
-        cp["zones"] = Zone.prune_missing_channels(cp["zones"], cp["channels"], removed)
+        # like the objects above, order by the original names, then the replaced ones
+        cp["zones"] = order_zone_channels(
+            Zone.prune_missing_channels(
+                order_zone_channels(cp["zones"]), cp["channels"], removed
+            )
+        )
 
         return attr.evolve(self, **cp)
+
+    def with_channel_types(self, *channel_types):
+        """
+        Return a codeplug with only the given kinds of channel, for an output
+        that can't represent the others.
+
+        Zones and scanlists that end up empty are removed.
+        """
+        channels = [ch for ch in self.channels if isinstance(ch, channel_types)]
+        dropped = [ch for ch in self.channels if not isinstance(ch, channel_types)]
+        if not dropped:
+            return self
+        logger.info(
+            "Excluding %s channels of a type this output doesn't support: %s",
+            len(dropped),
+            ", ".join(ch.name for ch in dropped),
+        )
+        removed = {ch._uid for ch in dropped}
+        return attr.evolve(
+            self,
+            channels=channels,
+            scanlists=ScanList.prune_missing_channels(
+                self.scanlists, channels, removed
+            ),
+            zones=Zone.prune_missing_channels(self.zones, channels, removed),
+        )
 
     def replace_scanlists(self, scanlist_dicts):
         """
@@ -872,11 +994,15 @@ class Codeplug:
             return self
         scanlists = {sl.name: sl for sl in self.scanlists}
         for sl_name, channels in scanlist_dicts.items():
-            scanlists[sl_name] = ScanList.from_names(
+            scanlist = ScanList.from_names(
                 name=sl_name,
                 channel_names=channels,
                 channels=self.channels,
             )
+            if sl_name in scanlists:
+                # channels refer to their scanlist by id, so keep it
+                scanlist = attr.evolve(scanlist, id=scanlists[sl_name]._id)
+            scanlists[sl_name] = scanlist
 
         return attr.evolve(self, scanlists=scanlists.values())
 

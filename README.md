@@ -119,6 +119,52 @@ contain the 4 CSV files used by the program:
   
 Note: these files are actually semicolon separated.
 
+## RadioFoundry YAML
+
+For radios running [RadioFoundry](https://github.com/RadioFoundry/RadioFoundry)
+firmware. If `--radiofoundry` is specified, the `radiofoundry` subdir of the output
+directory will contain `codeplug.yaml`. Open it in the
+[Codeplug Editor](https://radiofoundry.org/docs/user/04-programming), set your DMR ID
+and callsign if the editor doesn't have them yet, and write it to the radio. Opening
+the file replaces the channels, zones, contacts and RX group lists in the editor.
+
+To fill in the radio's own settings too, give one or more template files, such as
+`--radiofoundry my-radio.yaml`. Each one makes an output file of the same name:
+
+```yaml
+settings:
+  defaultID: id1
+  boot:
+    message1: N0CALL        # boot text, 16 characters a line
+    message2: Your Name
+radioIDs:
+  - dmr: {id: id1, name: N0CALL, number: 1234567}   # name: 8 characters
+radioFoundry:
+  modeSettings:
+    YSF: {callsign: N0CALL}                         # 10 characters
+```
+
+`$DATE` in a template becomes the build date, as in a dmrconfig template.
+`dzcb` copies the `settings`, `radioIDs` and `radioFoundry` sections as they are and
+ignores the rest, so a YAML file saved from the Codeplug Editor also works. The format is
+in the [spec](https://github.com/RadioFoundry/RadioFoundry/blob/main/docs/spec/qdmr-yaml.md).
+With a `radioFoundry` section, opening the file also replaces the trunked systems and the
+P25, NXDN and YSF settings in the editor, and resets the ones the section leaves out.
+
+Each repeater is one channel, with its static talkgroups in an RX group list. Choosing
+a talkgroup on the radio also switches to that talkgroup's timeslot.
+
+* The radio hears one timeslot at a time: the one the chosen talkgroup is on.
+* An RX group list holds 32 talkgroups. The ones left out are named in the log. They are
+  still in the radio's contacts.
+* If a talkgroup ID is on timeslot 1 at some repeaters and timeslot 2 at others, the radio
+  uses the same timeslot for it everywhere. `dzcb` picks the one that is right at the most
+  repeaters, and logs a warning that names the others.
+* Scan lists are written as zones, because the editor doesn't import scan lists.
+* YSF channels only transmit if the radio has a YSF callsign. Opening a file with YSF
+  channels replaces the callsign in the editor, so set it in the template as above.
+* Channels outside 136-174 MHz and 400-480 MHz are left out.
+
 # Input Format
 
 ## K7ABD style
@@ -139,12 +185,22 @@ Particularly be wary of trucated names.
   * To specify a **Private** call, suffix the talkgroup number with a "P"
 * `Digital-Other__ZoneName.csv` -- only really useful for digital simplex channels or private call
   * Zone, Channel Name, Power, RX Freq, TX Freq, Color Code, Talk Group, TimeSlot, Call Type, TX Permit
+  * TX Permit is one of "Always", "ChannelFree", "Same Color Code" (used when blank) or "Different Color Code".
+    dmrconfig and editcp output honor it, except that editcp has no "Different Color Code" and uses
+    "Color code" instead. Anytone output ignores it: "Always" for simplex, "Same Color Code" for repeaters.
 * `Digital-Repeaters__ZoneName.csv` -- each line is a digital channel with static talkgroup timeslot assignments
   * Zone Name, Comment, Power, RX Freq, TX Freq, Color Code, talkgroup1, talkgroup2, talkgroup3, ...
   * Typically the Zone Name field is semicolon separated: "Longer Name;LNM"
   * The value for the talkgroup column should be "-", "1", or "2"
   * The talkgroup names must exist in the talkgroups file.
   * Some codeplug targets will create a zone for each frequency with channels for each static talkgroup.
+* `YSF__ZoneName.csv` -- System Fusion (C4FM) repeaters and simplex. This is a `dzcb` extension to the format.
+  * Zone, Channel Name, Power, RX Freq, TX Freq, TX DG-ID, RX DG-ID, Voice, TX Prohibit
+  * Only Zone, Channel Name, RX Freq and TX Freq are required.
+  * DG-IDs are 0 to 99, and 0 when blank. An RX DG-ID of 0 hears every DG-ID.
+  * Voice is what the radio transmits: "DN" (used when blank) or "VW". It receives both.
+  * Only the RadioFoundry output has YSF channels. The others leave them out, so for a repeater that also
+    does FM, add it to an Analog file too.
   
 ## Data Sources
 
@@ -159,6 +215,8 @@ could be test data or repeaters that are not yet active.
 
 The data is cached by [`dzcb.pnwdigital`](./src/dzcb/pnwdigital.py)
 
+If the site can't be reached, `dzcb` uses a [copy from 2026-11-07](./codeplug/mirror) instead.
+
 ### [SeattleDMR](https://seattledmr.org/)
 
 **Before using these repeaters, please read the website**
@@ -169,133 +227,44 @@ and cleaned up a bit in [`dzcb.seattledmr`](./src/dzcb/seattledmr.py)
 
 ### Repeaterbook Proximity
 
-Download live analog Repeaterbook data within distance of point of
-interest.
+Builds analog zones from the FM repeaters near a location.
 
-`--repeaterbook-proximity-csv` references a csv file with the fields:
+**Data provided by [repeaterbook.com](https://www.repeaterbook.com/).**
 
-* Zone Name,Lat,Long,Distance,Unit,Band(2m;1.25m;70cm),Use,Operational Status,etc
+**`dzcb` can't download from RepeaterBook yet.** Its application is waiting for
+RepeaterBook's approval, and it makes no RepeaterBook requests until then. For now,
+these zones need [website exports](/doc/REPEATERBOOK.md#website-exports).
 
-See example: [`src/dzcb/data/repeaterbook_proximity_zones.csv`](/src/dzcb/data/repeaterbook_proximity_zones.csv)
+Once approved, you will need your own RepeaterBook token for the `dzcb` application,
+in the `DZCB_REPEATERBOOK_TOKEN` environment variable. Tokens for other applications
+won't work.
 
-The fields after Band are optional and correspond directly to the field names
-and values in the [Repeaterbook API](https://www.repeaterbook.com/wiki/doku.php?id=api)
-(see examples).
-
-`--repeaterbook-state` is a space-separated list of US states or territories
-(name, postal code or FIPS number) that should be included in the proximity
-search. Canadian provinces aren't served by the state_id API; with website
-exports, give the code used in the export's State column (e.g. `BC`). Including more
-states will increase the time required to generate the codeplug.
-
-RepeaterBook's export API only answers approved applications (since
-2026-03-31). Request access at
-<https://www.repeaterbook.com/api/token_request.php>, then set:
-
-* `DZCB_REPEATERBOOK_TOKEN`: your personal token, sent as `X-RB-App-Token`
-* `DZCB_REPEATERBOOK_UA`: the User-Agent RepeaterBook approved for your application
-
-Without them, proximity zones are skipped with a warning and the rest of the
-codeplug still builds. RepeaterBook data may not be redistributed without their
-written permission, so don't publish codeplugs that contain it.
-
-Without a token, dzcb can read RepeaterBook's website exports instead. Run a
-proximity search on repeaterbook.com while logged in, export the results with
-**Custom CSV** (offered to RepeaterBook subscribers), and include at least
-Callsign, Frequency, Input Frequency, PL Tone, TSQ Tone, City, Landmark, State,
-Latitude, Longitude and FM (analog). Then point dzcb at one export file, or a
-folder of `*.csv` exports, with the recipe's `repeaterbook_exports`,
-`--repeaterbook-exports`, or `DZCB_REPEATERBOOK_EXPORTS`. A missing or empty
-folder skips proximity zones, like a missing token, so a git-ignored exports
-folder can sit beside your other inputs.
-
-Rows are merged across files by callsign, output frequency and site, so overlapping
-searches are fine; rows outside `--repeaterbook-state` are dropped. Exports
-without Latitude/Longitude (CHIRP, TravelPlus, the Anytone CPS export) are
-refused, because proximity zones need coordinates. Custom CSV has no Use or
-Operational Status column, so those prox criteria are skipped with a warning.
-RepeaterBook allows exports for the member's own non-commercial use only. A
-token takes precedence when both are set.
-
-States are queried one at a time by FIPS `state_id`, with a 30 second delay
-between requests. Responses are cached in a user and platform-specific cache
-directory for 1 hour, in line with RepeaterBook's retention terms. HTTP 429
-responses are retried after `Retry-After`.
-
-The optional `Analog` column matches either `Analog Capable` or `FM Analog`,
-whichever the API returns. An empty criteria cell matches anything.
-
-The optional `Lead` column puts that many repeaters at the front of the zone,
-ahead of the distance order, so the first channels are the ones most likely to
-be heard (for example in the middle of the night):
-
-* Pinned leads first: `--repeaterbook-leads-csv` (recipe: `repeaterbook_leads`)
-  has the columns `Zone Name`, `Callsign` and `Frequency`. A pinned repeater
-  goes first even if it isn't in the zone (it's taken from the rest of the
-  RepeaterBook data), and optional `Input Frequency`, `PL Tone`, `TSQ Tone`,
-  `City` and `Landmark` columns define one that isn't in RepeaterBook at all.
-  Pins work in route zones too.
-* Then the highest-scoring repeaters, up to `Lead` in total. The score adds
-  Wide Area 3, linked to AllStar/EchoLink/IRLP/WIRES 3, and ARES, RACES,
-  SKYWARN, CANWARN and Emergency Power 1 each, using whichever fields the data
-  has, then subtracts 1 point per 10 miles from the zone center. Repeaters with
-  no flags are never promoted, only one repeater per callsign and site is
-  chosen, and an optional `Lead Bands` column (e.g. `2m;70cm`) limits the
-  bands a scored lead may be on.
-
-RepeaterBook has no measure of how busy a repeater is, so pin the ones local
-hams know are monitored.
-
-#### Mixed analog and digital zones
-
-By default, zones with the same name in different K7ABD files stay separate,
-and the later ones are numbered. With the recipe's `merge_zones=True` they
-become one zone: analog channels first (Analog files), then digital
-(Digital-Others, then Digital-Repeaters), each file in name order. Anytone
-zones can hold both kinds, so a route zone can carry its FM repeaters and a
-wide-area DMR talkgroup's sites together.
-
-#### Route zones
-
-`--repeaterbook-routes-csv` (recipe: `source_repeaterbook_routes`) builds one
-zone per RepeaterBook website highway or route export, keeping the export's
-order, which is the direction of travel. Its columns are `Zone Name`, `Export`
-(a file name relative to the exports folder), the band column and optional
-criteria such as `Analog`. Several rows may share a zone name, e.g. one
-highway export per state (RepeaterBook exports highways one state at a time);
-their exports are joined in row order without duplicates. Keep route exports in a subfolder (e.g.
-`routes/`) so they stay out of the proximity pool. Route zones need website
-exports; the API has no route search.
-
-Please respect their servers and submit changes requests to repeaterbook
-directly.
-
-See [`dzcb.repeaterbook`](./src/dzcb/repeaterbook.py).
-
-#### Example Format
+List your zones in a CSV file and pass it to `--repeaterbook-proximity-csv`:
 
 ```
 Zone Name,Lat,Long,Distance,Unit,Band(2m;1.25m;70cm),Use,Operational Status
 Longview WA 35mi,46.13819885,-122.93800354,35,miles,2m;70cm,OPEN,On-air
-Longview WA VHF 35mi,46.13819885,-122.93800354,35,miles,2m,open,On-air
-Longview WA UHF 35mi,46.13819885,-122.93800354,35,miles,70cm,OPEN,On-Air
 ```
 
-(it's easy to search on repeaterbook and copy the info from the URL!)
+A RepeaterBook search URL has the coordinates to copy.
 
-#### Non-overlapping regions and GPS roaming
+Columns after the band are optional filters, named after
+[RepeaterBook API](https://www.repeaterbook.com/wiki/doku.php?id=api) fields.
+See the [example file](/src/dzcb/data/repeaterbook_proximity_zones.csv).
 
-Two more optional columns:
+Use `--repeaterbook-state` to list the US states to search. The default is
+Washington and Oregon.
 
-* `Exclusive=Yes`: exclusive zones don't overlap. Each repeater goes only to the
-  nearest exclusive zone whose radius contains it.
-* `Roam=Yes`: the zone's center and radius become an Anytone GPS roaming point.
-  With `CodeplugRecipe(anytone_gps_roaming=True)`, `GPSRoaming.CSV` is written
-  for 578 1.21 and 1.22, 878 4.00 and 890 1.05, each pointing at its
-  zone's position in the final zone order. The 578 1.22 and 890 hold 16
-  points and the 878 holds 32; extra points are dropped with a warning. Keep
-  roaming zones at the top of the order CSV so those positions stay stable. The minute-column encoding hasn't
-  yet been checked against a point entered in CPS.
+Without a token or exports, `dzcb` skips these zones and builds the rest of the codeplug.
+Downloaded results stay in your user cache folder and are reused for 24 hours.
+
+**A codeplug with RepeaterBook data is for your own use only.** That includes every file
+in the output folder. You need RepeaterBook's written permission to share it with other
+operators or to publish it, including as a GitHub Actions artifact or release. Don't add
+a RepeaterBook token or exports to a CI workflow. Send corrections to RepeaterBook directly.
+
+[RepeaterBook options](/doc/REPEATERBOOK.md) covers website exports, highway
+zones, zones that don't overlap, and choosing which repeaters come first.
 
 ### Simplex, GMRS, etc
 
@@ -341,6 +310,9 @@ Any remaining objects are sorted according to the order specified in the file
 passed to `--order`. Similarly, a file may be specified as `--reverse-order` which
 will sort in reverse, starting from the end of the list.
 
+Channels named in the file also go first (or last, for `--reverse-order`) in each zone
+that has them. The other channels in a zone keep their order, such as nearest first.
+
 See example: [`codeplug/default/order.csv`](/codeplug/default/order.csv)
 
 ## `--replacements`
@@ -365,6 +337,17 @@ The format string will be passed the Repeaterbook API response dictionary
 for the repeater, so all valid fields are usable in the format string.
 
 The default name format is: `"{Callsign} {Nearest City} {Landmark}"`
+
+## Mixed analog and digital zones (`merge_zones`)
+
+By default, zones with the same name in different K7ABD files stay separate,
+and the later ones are numbered. With the recipe's `merge_zones=True` they
+become one zone: analog channels first (Analog files), then digital
+(Digital-Others, then Digital-Repeaters), each file in name order. A channel
+that is in more than one of the files is added once. Anytone zones can hold
+both kinds, so a route zone can carry its FM repeaters and a wide-area DMR
+talkgroup's sites (from a Digital-Others file) together. Outputs that make a
+zone per repeater still do that for Digital-Repeaters entries.
 
 # Bonus: Trim the Contact List
 
@@ -433,6 +416,7 @@ usage: python -m dzcb [-h] [--pnwdigital] [--seattledmr] [--default-k7abd] [--k7
                    [--exclude [CSV [CSV ...]]] [--order [CSV [CSV ...]]] [--reverse-order [CSV [CSV ...]]]
                    [--replacements [CSV [CSV ...]]] [--anytone [RADIO [RADIO ...]]] [--dmrconfig-template [CONF [CONF ...]]]
                    [--farnsworth-template-json [JSON [JSON ...]]] [--gb3gf [RADIO [RADIO ...]]]
+                   [--radiofoundry [YAML [YAML ...]]]
                    outdir
 
 dzcb: DMR Zone Channel Builder
@@ -478,6 +462,10 @@ optional arguments:
   --gb3gf [RADIO [RADIO ...]]
                         Generate GB3GF CSV files in the 'gb3gf' subdir for the given radio types. If no radios are provided,
                         use default: (opengd77)
+  --radiofoundry [YAML [YAML ...]]
+                        Generate YAML codeplugs for the RadioFoundry Codeplug Editor in the 'radiofoundry' subdir based on
+                        the given template YAML files, which hold the DMR ID, callsign and other radio settings. If no
+                        templates are provided, those settings are left out.
 ```
 
 ## Python API

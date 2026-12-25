@@ -19,4 +19,5 @@ python -m dzcb \
     --dmrconfig-template \
     --farnsworth-template-json \
     --gb3gf \
--- $OUTPUT/$(dirname "$DIR")
+    --radiofoundry \
+-- "$OUTPUT/$(basename "$DIR")"

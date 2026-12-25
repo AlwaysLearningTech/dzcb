@@ -1,11 +1,20 @@
 import json
 import os
 from pathlib import Path
+import subprocess
+import sys
 
 import pytest
 
 from dzcb import farnsworth, k7abd
-from dzcb.model import Timeslot, ContactType
+from dzcb.model import (
+    AdmitCriteria,
+    AnalogChannel,
+    Contact,
+    ContactType,
+    Ordering,
+    Timeslot,
+)
 
 
 def codeplug_from_relative_dir(dname):
@@ -218,10 +227,34 @@ def test_analog_tx_prohibit_sets_rx_only():
     ]
 
 
+def test_digital_channels_tx_permit():
+    """
+    Verify that the "TX Permit" column will be parsed correctly in
+    Digital-Others__*.csv.
+    """
+
+    cp = codeplug_from_relative_dir("digital-channels-tx-permit")
+    assert len(cp.zones) == 1
+    assert len(cp.contacts) == 1
+    assert len(cp.channels) == 4
+
+    assert cp.channels[0].name == "Always"
+    assert cp.channels[0].admit_criteria == AdmitCriteria.ALWAYS
+
+    assert cp.channels[1].name == "ChannelFree"
+    assert cp.channels[1].admit_criteria == AdmitCriteria.CHANNEL_FREE
+
+    assert cp.channels[2].name == "SameColor"
+    assert cp.channels[2].admit_criteria == AdmitCriteria.SAME_COLOR
+
+    assert cp.channels[3].name == "DifferentColor"
+    assert cp.channels[3].admit_criteria == AdmitCriteria.DIFFERENT_COLOR
+
+
 def _mixed_zone_dir(tmp_path):
     (tmp_path / "Analog__Hwy.csv").write_text(
-        "Zone,Channel Name,Bandwidth,Power,RX Freq,TX Freq,CTCSS Decode,CTCSS Encode,TX Prohibit\n"
-        "Hwy,FM One,25K,High,146.9400,146.3400,Off,103.5,Off\n"
+        "Zone,Channel Name,Bandwidth,Power,RX Freq,TX Freq,CTCSS Decode,CTCSS Encode\n"
+        "Hwy,FM One,25K,High,146.9400,146.3400,Off,103.5\n"
     )
     (tmp_path / "Talkgroups__Hwy.csv").write_text("Hwy TG,3100\n")
     (tmp_path / "Digital-Others__Hwy.csv").write_text(
@@ -241,3 +274,168 @@ def test_merge_zones_combines_analog_then_digital(tmp_path):
     (zone,) = cp.zones
     assert zone.name == "Hwy"
     assert [ch.name for ch in zone.unique_channels] == ["FM One", "DMR One"]
+
+
+@pytest.mark.parametrize(
+    "header,cell,expected",
+    (
+        ("", "", AdmitCriteria.SAME_COLOR),
+        (",TX Permit", ",", AdmitCriteria.SAME_COLOR),
+        (",TX Permit", ",always ", AdmitCriteria.ALWAYS),
+        (",TX Permit", ",Sometimes", AdmitCriteria.SAME_COLOR),
+    ),
+    ids=("no column", "blank", "case and spaces", "unknown"),
+)
+def test_digital_channels_tx_permit_lenient(header, cell, expected, caplog):
+    csv_lines = [
+        "Zone,Channel Name,Power,RX Freq,TX Freq,Color Code,Talk Group,TimeSlot,Call Type"
+        + header,
+        "Z,One,High,444.1,449.1,1,TG,1,Group Call" + cell,
+    ]
+    zones = k7abd.DigitalChannels_from_k7abd_csv(csv_lines, {"TG": Contact("TG", 3100)})
+    assert [ch.admit_criteria for ch in zones["Z"]] == [expected]
+    assert ("Sometimes" in caplog.text) == ("Sometimes" in cell)
+
+
+def test_merge_zones_adds_shared_channel_once(tmp_path):
+    header = "Zone,Channel Name,Bandwidth,Power,RX Freq,TX Freq,CTCSS Decode,CTCSS Encode\n"
+    one = "Hwy,FM One,25K,High,146.9400,146.3400,Off,103.5\n"
+    # same RF settings as FM One, but another repeater
+    twin = "Hwy,FM Twin,25K,High,146.9400,146.3400,Off,103.5\n"
+    (tmp_path / "Analog__A.csv").write_text(header + one)
+    (tmp_path / "Analog__B.csv").write_text(header + one + twin)
+    (zone,) = k7abd.Codeplug_from_k7abd(tmp_path, merge_zones=True).zones
+    assert [ch.name for ch in zone.channels_a] == ["FM One", "FM Twin"]
+
+
+def test_channel_in_two_zones_is_not_replaced_by_same_rf_twin():
+    def channel(name):
+        return AnalogChannel(name=name, frequency=147.38, offset=0.6, tone_decode="100.0")
+
+    cp = k7abd.Codeplug_from_zone_dicts(
+        {
+            "Near": [channel("Portland")],
+            "Wide": [channel("Portland")],
+            "East": [channel("Spokane")],
+        }
+    )
+
+    def members(codeplug):
+        return {z.name: [ch.name for ch in z.channels_a] for z in codeplug.zones}
+
+    assert members(cp.filter()) == {
+        "Near": ["Portland"],
+        "Wide": ["Portland"],
+        "East": ["Spokane"],
+    }
+    # excluding a channel drops it from every zone that had it
+    assert members(cp.filter(exclude=Ordering(channels=["Portland"]))) == {
+        "East": ["Spokane"]
+    }
+
+
+def test_contact_order_is_the_same_every_run():
+    """a set's order depends on the hash seed, so build in separate processes"""
+    script = """
+from dzcb.k7abd import Codeplug_from_zone_dicts
+from dzcb.model import DigitalChannel, Talkgroup
+
+tgs = [
+    Talkgroup("TG{}".format(n), n, timeslot=ts) for n in range(1, 9) for ts in (2, 1)
+]
+channel = DigitalChannel("Hill", 440.0, static_talkgroups=tgs)
+cp = Codeplug_from_zone_dicts({"Zone": [channel]})
+print([(ct.name, ct.timeslot.value) for ct in cp.contacts])
+"""
+    outputs = {
+        subprocess.run(
+            [sys.executable, "-c", script],
+            env={**os.environ, "PYTHONHASHSEED": str(seed)},
+            check=True,
+            stdout=subprocess.PIPE,
+        ).stdout
+        for seed in range(1, 5)
+    }
+    expected = [("TG{}".format(n), ts) for n in range(1, 9) for ts in (1, 2)]
+    assert [out.decode().strip() for out in outputs] == [str(expected)]
+
+
+@pytest.mark.parametrize(
+    "rx, tx, expected_tx",
+    [
+        ("442.125", "447.175", 447.175),  # 5.05 MHz split
+        ("147.435", "146.400", 146.4),  # 1.035 MHz split
+        ("147.000", "146.400", 146.4),
+        ("146.520", "146.520", 146.52),
+    ],
+)
+def test_odd_repeater_splits_keep_their_transmit_frequency(rx, tx, expected_tx):
+    analog = k7abd.Analog_from_csv(
+        [
+            "Zone,Channel Name,Bandwidth,Power,RX Freq,TX Freq,CTCSS Decode,CTCSS Encode,TX Prohibit",
+            "Z,Odd,25K,High,{},{},Off,Off,Off".format(rx, tx),
+        ]
+    )
+    assert analog["Z"][0].transmit_frequency == expected_tx
+
+    talkgroups = k7abd.Talkgroups_map_from_csv(["TG,99"])
+    others = k7abd.DigitalChannels_from_k7abd_csv(
+        [
+            "Zone,Channel Name,Power,RX Freq,TX Freq,Color Code,Talk Group,TimeSlot,Call Type,TX Permit",
+            "Z,Odd,High,{},{},1,TG,1,Group Call,Always".format(rx, tx),
+        ],
+        talkgroups,
+    )
+    assert others["Z"][0].transmit_frequency == expected_tx
+
+    (repeater,) = k7abd.DigitalRepeaters_from_k7abd_csv(
+        [
+            "Zone Name,Comment,Power,RX Freq,TX Freq,Color Code,TG",
+            "Rep;REP,,High,{},{},1,1".format(rx, tx),
+        ],
+        talkgroups,
+    )
+    assert repeater.transmit_frequency == expected_tx
+
+
+def test_repeaters_without_a_code_get_their_own_grouplist_name():
+    """
+    The group list is named after the repeater's code, or the start of its
+    name. Outputs refer to group lists by name, so the names can't collide.
+    """
+    talkgroups = k7abd.Talkgroups_map_from_csv(["North TG,1", "", "South TG,2"])
+    repeaters = tuple(
+        k7abd.DigitalRepeaters_from_k7abd_csv(
+            [
+                "Zone Name,Comment,Power,RX Freq,TX Freq,Color Code,North TG,South TG",
+                "Seattle North,,High,442.0,447.0,1,1,-",
+                "Seattle South,,High,443.0,448.0,1,-,1",
+                "Seattle South East,,High,444.0,449.0,1,-,1",
+            ],
+            talkgroups,
+        )
+    )
+    cp = k7abd.Codeplug_from_zone_dicts({"Seattle": repeaters})
+    assert [
+        (ch.name, ch.grouplist_name(cp), [tg.name for tg in cp.lookup(ch.grouplist).contacts])
+        for ch in cp.channels
+    ] == [
+        ("Seattle North", "Seatt TGS", ["North TG"]),
+        ("Seattle South", "Seatt TGS 0", ["South TG"]),
+        # the same talkgroups as Seattle South, so the same name is fine
+        ("Seattle South East", "Seatt TGS 0", ["South TG"]),
+    ]
+
+
+def test_digital_others_zone_name_header():
+    """Digital-Others accepts "Zone Name", like Digital-Repeaters, or "Zone"."""
+    talkgroups = k7abd.Talkgroups_map_from_csv(["TG,99"])
+    for header in ("Zone", "Zone Name"):
+        zones = k7abd.DigitalChannels_from_k7abd_csv(
+            [
+                header + ",Channel Name,Power,RX Freq,TX Freq,Color Code,Talk Group,TimeSlot",
+                "Hotspot,HS,Low,433.45,433.45,1,TG,2",
+            ],
+            talkgroups,
+        )
+        assert [ch.name for ch in zones["Hotspot"]] == ["HS"]

@@ -20,38 +20,50 @@ from dzcb import k7abd
 logger = logging.getLogger(__name__)
 
 # North America export endpoint, queried one state at a time with ?state_id=<FIPS>
+# (amateur repeaters only: GMRS would need stype=gmrs)
 #
-# Since 2026-03-31 RepeaterBook only answers approved clients. Each user must
-# request access and generate their own token (https://www.repeaterbook.com/wiki/doku.php?id=api);
-# a distributed tool must not embed one. dzcb reads it from the environment:
+# RepeaterBook only answers approved applications. dzcb's own application is
+# waiting for approval, and until then dzcb makes no RepeaterBook requests at
+# all: see REPEATERBOOK_API_APPROVED. Once approved, each user generates their
+# own token for the dzcb application. A distributed tool must not embed a token,
+# so dzcb reads it from the environment:
 #
-#   DZCB_REPEATERBOOK_TOKEN  personal API token (sent as X-RB-App-Token)
-#   DZCB_REPEATERBOOK_UA     User-Agent: app name/version or URL and a contact email
+#   DZCB_REPEATERBOOK_TOKEN  personal dzcb token (sent as X-RB-App-Token)
 #
-# Without a token, dzcb can read RepeaterBook's website "Custom CSV" exports
-# instead (logged-in members, personal non-commercial use): a file or folder
-# given as the recipe's repeaterbook_exports (CLI --repeaterbook-exports), or
+# dzcb can also read RepeaterBook's website "Custom CSV" exports (logged-in
+# members, personal non-commercial use): a file or folder given as the recipe's
+# repeaterbook_exports (CLI --repeaterbook-exports), or
 #
 #   DZCB_REPEATERBOOK_EXPORTS  a Custom CSV export file, or a folder of them
 #
-# With neither, proximity zones are skipped with a warning.
+# The first of these that can be used is used, in the order above. With none,
+# proximity zones are skipped with a warning.
 # RepeaterBook data may not be redistributed without written permission.
 REPEATERBOOK_API = "https://www.repeaterbook.com/api/export.php"
 REPEATERBOOK_API_DELAY = 30
 REPEATERBOOK_LAST_FETCH = 0
 REPEATERBOOK_TOKEN_ENV = "DZCB_REPEATERBOOK_TOKEN"
-REPEATERBOOK_UA_ENV = "DZCB_REPEATERBOOK_UA"
+# Change to True only when RepeaterBook has approved the dzcb application. There
+# is deliberately no option or environment variable for this.
+REPEATERBOOK_API_APPROVED = False
+# The User-Agent RepeaterBook ties the dzcb application to. Requests must send
+# exactly this, so it doesn't follow dzcb's version.
+REPEATERBOOK_USER_AGENT = "dzcb/1.0 (https://github.com/mycodeplug/dzcb, kf7hvm@0x26.net)"
 REPEATERBOOK_TIMEOUT = 60
 REPEATERBOOK_EXPORTS_ENV = "DZCB_REPEATERBOOK_EXPORTS"
+
+# RepeaterBook asks for this wherever its data is used
+REPEATERBOOK_ATTRIBUTION = "Data provided by repeaterbook.com (https://www.repeaterbook.com/)"
+REPEATERBOOK_PERSONAL_USE = (
+    "This codeplug contains RepeaterBook data and is for your own use only. Sharing it "
+    "or publishing it, including as a CI artifact, needs RepeaterBook's written permission."
+)
 
 # Limit default state to avoid unnecessary API hits
 # Users will want to pass the state on the command line
 REPEATERBOOK_DEFAULT_STATES = ("Washington", "Oregon")
-# RepeaterBook terms limit retention to the immediate workflow
-REPEATERBOOK_CACHE_MAX_AGE = 3600
-# An app's listings-per-export limit (1000 for a default app); an export of
-# exactly this many is probably cut short
-REPEATERBOOK_EXPORT_LIMIT = 1000
+# RepeaterBook asked dzcb to reuse each state's results for 24 hours between builds
+REPEATERBOOK_CACHE_MAX_AGE = 24 * 3600
 REPEATERBOOK_DEFAULT_NAME_FORMAT = "{Callsign} {Nearest City} {Landmark}"
 CSV_ZONE_NAME = "Zone Name"
 CSV_LAT = "Lat"
@@ -59,12 +71,12 @@ CSV_LONG = "Long"
 CSV_DISTANCE = "Distance"
 CSV_UNIT = "Unit"
 CSV_BAND = "Band(2m;1.25m;70cm)"
-# Optional proximity CSV columns that are not repeater criteria
-CSV_EXCLUSIVE = "Exclusive"
-CSV_ROAM = "Roam"
 # "Analog" matches whichever analog-capable field the API returns
 CSV_ANALOG = "Analog"
 ANALOG_FIELDS = ("Analog Capable", "FM Analog")
+# Optional proximity CSV columns that are not repeater criteria
+CSV_EXCLUSIVE = "Exclusive"
+CSV_ROAM = "Roam"
 # Optional: put this many repeaters first in the zone, ahead of the distance
 # order: pinned leads (see load_leads) first, then the highest-scoring ones
 # (see lead_score)
@@ -215,24 +227,22 @@ def _state_key(state):
 
 def request_headers():
     """
-    Build RepeaterBook request headers from the environment.
+    Build RepeaterBook request headers, with the token from the environment.
 
-    :raise RepeaterbookAuthMissing: if the token or User-Agent is not set
+    :raise RepeaterbookAuthMissing: if dzcb isn't approved or the token is not set
     """
+    if not REPEATERBOOK_API_APPROVED:
+        raise RepeaterbookAuthMissing(
+            "RepeaterBook API requests are disabled until RepeaterBook approves dzcb"
+        )
     token = os.environ.get(REPEATERBOOK_TOKEN_ENV, "").strip()
-    user_agent = os.environ.get(REPEATERBOOK_UA_ENV, "").strip()
     if not token:
         raise RepeaterbookAuthMissing(
             "{} is not set; RepeaterBook requires a personal API token".format(
                 REPEATERBOOK_TOKEN_ENV
             )
         )
-    if not user_agent:
-        raise RepeaterbookAuthMissing(
-            "{} is not set; RepeaterBook requires a User-Agent with an app "
-            "identifier and contact email".format(REPEATERBOOK_UA_ENV)
-        )
-    return {"X-RB-App-Token": token, "User-Agent": user_agent}
+    return {"X-RB-App-Token": token, "User-Agent": REPEATERBOOK_USER_AGENT}
 
 
 def _describe_error(resp):
@@ -296,24 +306,40 @@ def fetch_json(url, headers, retries=3):
     raise RepeaterbookError("RepeaterBook rate limit retries exhausted")
 
 
+def remove_expired(cachedir, max_age):
+    """Delete raw RepeaterBook results that are too old to be reused."""
+    for path in cachedir.glob("repeaters_*.json"):
+        if path.stat().st_mtime < time.time() - max_age:
+            path.unlink()
+
+
+def write_private(path, text):
+    """Write a file that only the current user can read."""
+    path.unlink(missing_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with open(fd, "w") as f:
+        f.write(text)
+
+
 def cached_json(url, max_age=REPEATERBOOK_CACHE_MAX_AGE, headers=None):
     md5urlhash = hashlib.md5(url.encode("utf-8")).hexdigest()
     cachedir = Path(appdir.user_cache_dir)
     filepath = cachedir / "repeaters_{}.json".format(md5urlhash)
-    if not filepath.exists() or filepath.stat().st_mtime < time.time() - max_age:
-        # cache is expired, need to refetch
+    remove_expired(cachedir, max_age)
+    if not filepath.exists():
         cachedir.mkdir(parents=True, exist_ok=True)
         if headers is None:
             headers = request_headers()
         body = fetch_json(url, headers=headers)
-        filepath.write_text(json.dumps(body))
+        write_private(filepath, json.dumps(body))
     return filepath
 
 
 def iter_cached_repeaters(states=None, max_age=REPEATERBOOK_CACHE_MAX_AGE):
     if states is None:
         states = REPEATERBOOK_DEFAULT_STATES
-    headers = None
+    # cached results also need an approved application and a token
+    headers = request_headers()
     for state in states:
         url = "{}?state_id={}".format(REPEATERBOOK_API, state_id(state))
         cached_json_file = cached_json(url, max_age=max_age, headers=headers)
@@ -331,13 +357,6 @@ def iter_cached_repeaters(states=None, max_age=REPEATERBOOK_CACHE_MAX_AGE):
             len(rb_api_resp["results"]),
             cached_json_file,
         )
-        if len(rb_api_resp["results"]) >= REPEATERBOOK_EXPORT_LIMIT:
-            logger.warning(
-                "RepeaterBook returned %s listings for %s, the app's per-export limit: "
-                "the export is probably incomplete",
-                len(rb_api_resp["results"]),
-                state,
-            )
         for repeater in rb_api_resp["results"]:
             yield repeater
 
@@ -376,6 +395,19 @@ def state_matches(repeater_state, wanted):
     return _state_key(repeater_state) in wanted
 
 
+def repeater_key(repeater):
+    """
+    Identify a repeater by callsign, output frequency and site (position to
+    about a kilometer).
+    """
+    return (
+        repeater["Callsign"].upper(),
+        round(float(repeater["Frequency"]), 4),
+        round(float(repeater["Lat"]), 2),
+        round(float(repeater["Long"]), 2),
+    )
+
+
 def iter_export_repeaters(path, states=None):
     """
     Yield repeaters from RepeaterBook website "Custom CSV" exports.
@@ -407,12 +439,7 @@ def iter_export_repeaters(path, states=None):
                 ):
                     continue
                 try:
-                    key = (
-                        repeater["Callsign"].upper(),
-                        round(float(repeater["Frequency"]), 4),
-                        round(float(repeater["Lat"]), 2),
-                        round(float(repeater["Long"]), 2),
-                    )
+                    key = repeater_key(repeater)
                 except ValueError:
                     continue
                 if key in seen:
@@ -423,15 +450,28 @@ def iter_export_repeaters(path, states=None):
         logger.info("Load RepeaterBook export %s: %s new records", export.name, count)
 
 
+def exports_path(exports=None):
+    """The given exports path, else DZCB_REPEATERBOOK_EXPORTS, else None."""
+    return exports or os.environ.get(REPEATERBOOK_EXPORTS_ENV, "").strip() or None
+
+
 def iter_repeaters(states=None, exports=None):
     """
-    Yield repeaters from the API when a token is set, otherwise from website
-    exports: the exports path, or DZCB_REPEATERBOOK_EXPORTS.
+    Yield repeaters from the first source that is set up: the API
+    (DZCB_REPEATERBOOK_TOKEN, once dzcb is approved), or website exports (the
+    exports path, or DZCB_REPEATERBOOK_EXPORTS).
 
-    :raise RepeaterbookAuthMissing: if there is no token and no export CSV
+    :raise RepeaterbookAuthMissing: if the API can't be used and there is no export CSV
     """
     token = os.environ.get(REPEATERBOOK_TOKEN_ENV, "").strip()
-    exports = exports or os.environ.get(REPEATERBOOK_EXPORTS_ENV, "").strip() or None
+    if token and not REPEATERBOOK_API_APPROVED:
+        logger.warning(
+            "Ignoring %s: RepeaterBook API requests are disabled until RepeaterBook "
+            "approves dzcb",
+            REPEATERBOOK_TOKEN_ENV,
+        )
+        token = ""
+    exports = exports_path(exports)
     if exports and token:
         logger.info("%s is set; ignoring RepeaterBook exports in %s", REPEATERBOOK_TOKEN_ENV, exports)
     elif exports:
@@ -476,6 +516,10 @@ def warn_missing_criteria(repeaters, zones):
         )
 
 
+def is_truthy(value):
+    return str(value).strip().lower() in ("yes", "y", "true", "1", "on")
+
+
 def proximity_zones(proximity_zones_csv):
     csvr = csv.DictReader(
         proximity_zones_csv,
@@ -486,10 +530,6 @@ def proximity_zones(proximity_zones_csv):
             name.replace(" ", "-").replace(",", "").replace("/", "-").replace("\\", "-")
         )
         yield (name, slug, zone)
-
-
-def is_truthy(value):
-    return str(value).strip().lower() in ("yes", "y", "true", "1", "on")
 
 
 def repeater_field(repeater, field):
@@ -517,6 +557,30 @@ def matches_criteria(repeater, criteria):
         if str(value).lower() != str(repeater_field(repeater, field)).lower():
             return False
     return True
+
+
+def is_not_analog(repeater):
+    """
+    True if the data says that a repeater doesn't do FM, e.g. it's DMR only.
+
+    False if it doesn't say, such as a website export without that column.
+    """
+    value = str(repeater_field(repeater, CSV_ANALOG)).strip().lower()
+    return value in ("no", "n", "false", "0", "off")
+
+
+def check_exclusive_zone(name, zone):
+    """Refuse an exclusive zone without a center and radius to compare."""
+    missing = [
+        field
+        for field in (CSV_LAT, CSV_LONG, CSV_DISTANCE)
+        if not str(zone.get(field) or "").strip()
+    ]
+    if missing:
+        raise RepeaterbookError(
+            "Zone {!r} is marked {}=Yes, which needs a center and radius; "
+            "missing: {}".format(name, CSV_EXCLUSIVE, ", ".join(missing))
+        )
 
 
 def zone_center(zone):
@@ -570,6 +634,11 @@ def filter_repeaters(repeaters, zone):
         for b in zone.pop(CSV_BAND).strip().split(";")
         if b
     ]
+    # Repeaters become FM channels, so leave out the ones that can't do FM,
+    # unless the zone has its own analog criterion
+    analog_only = not any(
+        str(zone.get(field) or "").strip() for field in (CSV_ANALOG, *ANALOG_FIELDS)
+    )
     matching = []
     # Find matching repeaters
     for r in repeaters:
@@ -611,6 +680,8 @@ def filter_repeaters(repeaters, zone):
                     )
                 )
                 continue
+        if analog_only and is_not_analog(r):
+            continue
         # remaining fields in the zone list are criteria to satisfy
         if matches_criteria(r, zone):
             matching.append((distance, r))
@@ -696,6 +767,8 @@ def resolve_pin(pin, zone_repeaters, pool):
         row = {LEADS_FIELDS[k]: v for k, v in pin.items() if k in LEADS_FIELDS}
         repeater = export_row_to_repeater(row)
         repeater.pop(EXPORT_MARKER, None)
+        # City is optional in the leads CSV, but the default name format uses it
+        repeater.setdefault("Nearest City", "")
         return repeater
     logger.warning(
         "Pinned lead %s %s not found in RepeaterBook data; add Input Frequency "
@@ -704,6 +777,14 @@ def resolve_pin(pin, zone_repeaters, pool):
         pin.get("Frequency"),
     )
     return None
+
+
+def _in_bands(repeater, bands):
+    """True if the repeater is on one of bands; non-amateur frequencies aren't."""
+    try:
+        return AmateurBands.get_normalized(repeater["Frequency"]) in bands
+    except ValueError:
+        return False
 
 
 def lead_order(repeaters, lead, center=None, bands=None, pins=(), pool=()):
@@ -726,7 +807,7 @@ def lead_order(repeaters, lead, center=None, bands=None, pins=(), pool=()):
         r for r in repeaters
         if all(r is not l for l in leaders)
         and repeater_score(r) > 0
-        and (not bands or AmateurBands.get_normalized(r["Frequency"]) in bands)
+        and (not bands or _in_bands(r, bands))
     ]
     candidates.sort(key=lambda r: lead_score(r, center), reverse=True)
     for r in candidates:
@@ -848,8 +929,7 @@ def zones_to_k7abd(
     Zones marked Exclusive=Yes do not overlap: each repeater goes only to the
     nearest exclusive zone that accepts it (radius, bands and criteria).
 
-    Repeaters come from the API when DZCB_REPEATERBOOK_TOKEN is set, otherwise
-    from website export CSV files in exports (or DZCB_REPEATERBOOK_EXPORTS).
+    See iter_repeaters for where the repeaters come from.
 
     leads is a dict of zone name -> pins, from load_leads.
 
@@ -867,9 +947,14 @@ def zones_to_k7abd(
             exc,
         )
         return 0
+    logger.info(REPEATERBOOK_ATTRIBUTION)
+    logger.warning(REPEATERBOOK_PERSONAL_USE)
     check_coordinates(repeaters)
     zones = list(proximity_zones(input_csv))
     warn_missing_criteria(repeaters, zones)
+    for name, _, zone in zones:
+        if is_truthy(zone.get(CSV_EXCLUSIVE, "")):
+            check_exclusive_zone(name, zone)
     matched = {name: filter_repeaters(repeaters, zone) for name, _, zone in zones}
     exclusive = assign_exclusive_zones(
         [
@@ -960,7 +1045,7 @@ def route_zones_to_k7abd(
         seen = set()
         repeaters = []
         for r in route_repeaters[name]:
-            key = (r["Callsign"].upper(), round(float(r["Frequency"]), 4))
+            key = repeater_key(r)
             if key not in seen:
                 seen.add(key)
                 repeaters.append(r)
@@ -984,6 +1069,9 @@ def route_zones_to_k7abd(
                 )
         logger.debug("Generate route zone '%s' (%s channels)", name, len(matching))
         written += 1
+    if written:
+        logger.info(REPEATERBOOK_ATTRIBUTION)
+        logger.warning(REPEATERBOOK_PERSONAL_USE)
     return written
 
 

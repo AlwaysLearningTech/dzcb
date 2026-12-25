@@ -2,11 +2,16 @@
 RepeaterBook authenticated export API, state_id and exclusive proximity zones.
 """
 import json
+import logging
+import os
+import time
+from types import SimpleNamespace
 
 import pytest
 
 from dzcb import k7abd
 from dzcb import repeaterbook
+from dzcb.recipe import CodeplugRecipe
 
 
 def rpt(callsign, lat, lon, freq="146.94000", analog="Yes", field="FM Analog"):
@@ -45,22 +50,25 @@ def test_state_id_province_explains(province):
         repeaterbook.state_id(province)
 
 
-def test_request_headers(monkeypatch):
+@pytest.fixture
+def approved(monkeypatch):
+    """Act as if RepeaterBook had approved the dzcb application."""
+    monkeypatch.setattr(repeaterbook, "REPEATERBOOK_API_APPROVED", True)
+
+
+def test_request_headers(monkeypatch, approved):
     monkeypatch.setenv(repeaterbook.REPEATERBOOK_TOKEN_ENV, "rbuapp_abc")
-    monkeypatch.setenv(repeaterbook.REPEATERBOOK_UA_ENV, "dzcb-test/1.0 (+https://example.org; a@example.org)")
+    # the User-Agent belongs to the application, so users can't change it
+    monkeypatch.setenv("DZCB_REPEATERBOOK_UA", "other/1.0")
     assert repeaterbook.request_headers() == {
         "X-RB-App-Token": "rbuapp_abc",
-        "User-Agent": "dzcb-test/1.0 (+https://example.org; a@example.org)",
+        "User-Agent": "dzcb/1.0 (https://github.com/mycodeplug/dzcb, kf7hvm@0x26.net)",
     }
 
 
-@pytest.mark.parametrize("missing", ("token", "ua"))
-def test_request_headers_missing(monkeypatch, missing):
-    monkeypatch.setenv(repeaterbook.REPEATERBOOK_TOKEN_ENV, "rbuapp_abc")
-    monkeypatch.setenv(repeaterbook.REPEATERBOOK_UA_ENV, "ua")
-    env = repeaterbook.REPEATERBOOK_TOKEN_ENV if missing == "token" else repeaterbook.REPEATERBOOK_UA_ENV
-    monkeypatch.delenv(env)
-    with pytest.raises(repeaterbook.RepeaterbookAuthMissing):
+def test_request_headers_missing_token(monkeypatch, approved):
+    monkeypatch.delenv(repeaterbook.REPEATERBOOK_TOKEN_ENV, raising=False)
+    with pytest.raises(repeaterbook.RepeaterbookAuthMissing, match="is not set"):
         repeaterbook.request_headers()
 
 
@@ -107,11 +115,8 @@ def test_fetch_json_errors(monkeypatch, response, message):
         repeaterbook.fetch_json("https://x", {})
 
 
-def test_zones_skipped_without_token(monkeypatch, tmp_path):
+def test_zones_skipped_without_token(monkeypatch, tmp_path, approved):
     monkeypatch.delenv(repeaterbook.REPEATERBOOK_TOKEN_ENV, raising=False)
-    monkeypatch.setattr(
-        repeaterbook, "cached_json", lambda url, max_age, headers: repeaterbook.request_headers()
-    )
     prox = [
         "Zone Name,Lat,Long,Distance,Unit,Band(2m;1.25m;70cm)",
         "Here,47.6,-122.3,25,miles,2m",
@@ -128,6 +133,32 @@ def test_analog_criteria_matches_either_field(field):
     )
     # an empty criteria column matches anything
     assert repeaterbook.matches_criteria(rpt("D", 47.6, -122.3, analog="No"), {"Analog": ""})
+
+
+def test_exclusive_zones_do_not_overlap(monkeypatch, tmp_path):
+    repeaters = [
+        rpt("SEA", 47.61, -122.33),  # Seattle
+        rpt("BEL", 47.61, -122.20),  # Bellevue, ~6 mi from Seattle
+        rpt("TAC", 47.25, -122.44),  # Tacoma
+        rpt("FED", 47.32, -122.31),  # Federal Way, between the two centers, nearer Tacoma
+        rpt("DMR", 47.60, -122.32, analog="No"),
+        rpt("NEW", 47.60, -122.31, field="Analog Capable"),
+    ]
+    monkeypatch.setattr(repeaterbook, "iter_cached_repeaters", lambda states: iter(repeaters))
+    prox = [
+        "Zone Name,Lat,Long,Distance,Unit,Band(2m;1.25m;70cm),Analog,Exclusive",
+        "Seattle,47.61,-122.33,40,miles,2m,Yes,Yes",
+        "Tacoma,47.25,-122.44,40,miles,2m,Yes,Yes",
+        "Overlap,47.61,-122.33,40,miles,2m,,",
+    ]
+    assert repeaterbook.zones_to_k7abd(prox, tmp_path, states=["Washington"]) == 3
+    seattle = read_zone(tmp_path / "Analog__Seattle.csv")
+    tacoma = read_zone(tmp_path / "Analog__Tacoma.csv")
+    overlap = read_zone(tmp_path / "Analog__Overlap.csv")
+    assert set(seattle) == {"SEA", "BEL", "NEW"}
+    assert set(tacoma) == {"TAC", "FED"}
+    # non-exclusive zones still include every FM repeater in range
+    assert set(overlap) == {"SEA", "BEL", "TAC", "FED", "NEW"}
 
 
 def test_exclusive_zones_only_compete_when_criteria_match(monkeypatch, tmp_path):
@@ -151,46 +182,6 @@ def read_zone(path):
 
     with path.open(newline="") as f:
         return [r[k7abd.CHANNEL_NAME].split()[0] for r in csv.DictReader(f)]
-
-
-def test_exclusive_zones_do_not_overlap(monkeypatch, tmp_path):
-    repeaters = [
-        rpt("SEA", 47.61, -122.33),  # Seattle
-        rpt("BEL", 47.61, -122.20),  # Bellevue, ~6 mi from Seattle
-        rpt("TAC", 47.25, -122.44),  # Tacoma
-        rpt("FED", 47.32, -122.31),  # Federal Way, between the two centers, nearer Tacoma
-        rpt("DMR", 47.60, -122.32, analog="No"),
-        rpt("NEW", 47.60, -122.31, field="Analog Capable"),
-    ]
-    monkeypatch.setattr(repeaterbook, "iter_cached_repeaters", lambda states: iter(repeaters))
-    prox = [
-        "Zone Name,Lat,Long,Distance,Unit,Band(2m;1.25m;70cm),Analog,Exclusive,Roam",
-        "Seattle,47.61,-122.33,40,miles,2m,Yes,Yes,Yes",
-        "Tacoma,47.25,-122.44,40,miles,2m,Yes,Yes,Yes",
-        "Overlap,47.61,-122.33,40,miles,2m,,,",
-    ]
-    assert repeaterbook.zones_to_k7abd(prox, tmp_path, states=["Washington"]) == 3
-    seattle = read_zone(tmp_path / "Analog__Seattle.csv")
-    tacoma = read_zone(tmp_path / "Analog__Tacoma.csv")
-    overlap = read_zone(tmp_path / "Analog__Overlap.csv")
-    assert set(seattle) == {"SEA", "BEL", "NEW"}
-    assert set(tacoma) == {"TAC", "FED"}
-    assert not set(seattle) & set(tacoma)
-    # non-exclusive zones still include everything in range, any mode
-    assert set(overlap) == {"SEA", "BEL", "TAC", "FED", "DMR", "NEW"}
-
-
-def test_gps_roaming_points():
-    prox = [
-        "Zone Name,Lat,Long,Distance,Unit,Band(2m;1.25m;70cm),Exclusive,Roam",
-        "Seattle,47.61,-122.33,25,miles,2m,Yes,Yes",
-        "NoRoam,46.0,-119.0,25,miles,2m,Yes,",
-    ]
-    points = repeaterbook.gps_roaming_points(prox)
-    assert len(points) == 1
-    name, lat, lon, radius_m = points[0]
-    assert (name, lat, lon) == ("Seattle", 47.61, -122.33)
-    assert radius_m == pytest.approx(40233.6, rel=1e-3)
 
 
 # Header of RepeaterBook's website "Custom CSV" export (rows below are made up)
@@ -220,7 +211,6 @@ def write_export(path, *rows):
 def no_rb_env(monkeypatch):
     for env in (
         repeaterbook.REPEATERBOOK_TOKEN_ENV,
-        repeaterbook.REPEATERBOOK_UA_ENV,
         repeaterbook.REPEATERBOOK_EXPORTS_ENV,
     ):
         monkeypatch.delenv(env, raising=False)
@@ -326,10 +316,9 @@ def test_zones_from_exports(monkeypatch, tmp_path, no_rb_env, caplog):
     out = tmp_path / "out"
     out.mkdir()
     prox = [
-        "Zone Name,Lat,Long,Distance,Unit,Band(2m;1.25m;70cm),Use,Operational Status,"
-        "Analog,Exclusive,Roam",
-        "Seattle,47.61,-122.33,40,miles,2m;70cm,OPEN,On-Air,Yes,Yes,Yes",
-        "Tacoma,47.25,-122.44,40,miles,2m;70cm,OPEN,On-Air,Yes,Yes,Yes",
+        "Zone Name,Lat,Long,Distance,Unit,Band(2m;1.25m;70cm),Use,Operational Status,Analog",
+        "Seattle,47.61,-122.33,10,miles,2m;70cm,OPEN,On-Air,Yes",
+        "Tacoma,47.25,-122.44,10,miles,2m;70cm,OPEN,On-Air,Yes",
     ]
     assert repeaterbook.zones_to_k7abd(prox, out, states=["Washington"]) == 2
     assert read_zone(out / "Analog__Seattle.csv") == ["XX1SEA"]
@@ -337,7 +326,7 @@ def test_zones_from_exports(monkeypatch, tmp_path, no_rb_env, caplog):
     assert "Operational Status, Use" in caplog.text
 
 
-def test_token_wins_over_exports(monkeypatch, tmp_path, no_rb_env):
+def test_token_wins_over_exports(monkeypatch, tmp_path, no_rb_env, approved):
     monkeypatch.setenv(repeaterbook.REPEATERBOOK_TOKEN_ENV, "t")
     monkeypatch.setenv(repeaterbook.REPEATERBOOK_EXPORTS_ENV, str(tmp_path))
     monkeypatch.setattr(
@@ -513,6 +502,207 @@ def test_route_zones_keep_export_order(tmp_path, no_rb_env):
     assert not (out / "Analog__Missing.csv").exists()
     # route exports in a subfolder stay out of the proximity pool
     assert list(repeaterbook.iter_export_repeaters(exports)) == []
+
+
+def test_exclusive_zone_needs_center_and_radius(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        repeaterbook, "iter_cached_repeaters", lambda states: iter([rpt("A", 47.6, -122.3)])
+    )
+    prox = [
+        "Zone Name,Lat,Long,Distance,Unit,Band(2m;1.25m;70cm),Exclusive",
+        "Everything,,,,miles,2m,Yes",
+    ]
+    with pytest.raises(repeaterbook.RepeaterbookError, match="Everything.*Lat, Long, Distance"):
+        repeaterbook.zones_to_k7abd(prox, tmp_path, states=["Washington"])
+
+
+def test_pinned_lead_without_city(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        repeaterbook, "iter_cached_repeaters", lambda states: iter([rpt("A", 47.6, -122.3)])
+    )
+    prox = [
+        "Zone Name,Lat,Long,Distance,Unit,Band(2m;1.25m;70cm)",
+        "Here,47.6,-122.3,10,miles,2m",
+    ]
+    leads = repeaterbook.load_leads(
+        ["Zone Name,Callsign,Frequency,Input Frequency", "Here,XX1NEW,146.7,146.1"]
+    )
+    repeaterbook.zones_to_k7abd(prox, tmp_path, states=["Washington"], leads=leads)
+    assert read_zone(tmp_path / "Analog__Here.csv") == ["XX1NEW", "A"]
+
+
+def test_lead_bands_skip_non_amateur_frequency():
+    ham = dict(rpt("HAM", 47.6, -122.3), **{"Wide Area": "Yes"})
+    gmrs = dict(rpt("GMRS", 47.6, -122.3, freq="462.550"), **{"Wide Area": "Yes"})
+    bands = repeaterbook._bands("2m")
+    assert repeaterbook.lead_order([gmrs, ham], lead=1, bands=bands) == [ham, gmrs]
+
+
+def test_route_zone_keeps_same_frequency_at_two_sites(tmp_path, no_rb_env):
+    exports = tmp_path / "exports"
+    exports.mkdir()
+    north = export_row("XX1TWO", "146.960000", 48.5, -122.3)
+    south = export_row("XX1TWO", "146.960000", 46.0, -122.9)
+    write_export(exports / "a.csv", north, south)
+    write_export(exports / "b.csv", south)
+    out = tmp_path / "out"
+    out.mkdir()
+    routes = ["Zone Name,Export,Band(2m;1.25m;70cm)", "Hwy,a.csv,2m", "Hwy,b.csv,2m"]
+    repeaterbook.route_zones_to_k7abd(routes, out, exports)
+    assert read_zone(out / "Analog__Hwy.csv") == ["XX1TWO", "XX1TWO"]
+
+
+def test_recipe_routes_find_exports_in_environment(monkeypatch, tmp_path, no_rb_env, caplog):
+    exports = tmp_path / "exports"
+    exports.mkdir()
+    write_export(exports / "hwy.csv", export_row("XX1HWY", "146.960000", 48.5, -122.3))
+    routes = tmp_path / "routes.csv"
+    routes.write_text("Zone Name,Export,Band(2m;1.25m;70cm)\nHwy,hwy.csv,2m\n")
+
+    def build(name):
+        CodeplugRecipe(
+            source_repeaterbook_routes=routes, repeaterbook_states=["WA"]
+        ).generate(tmp_path / name)
+        return tmp_path / name / "cache" / "Analog__Hwy.csv"
+
+    assert not build("without").exists()
+    assert "Skipping RepeaterBook route zones" in caplog.text
+    monkeypatch.setenv(repeaterbook.REPEATERBOOK_EXPORTS_ENV, str(exports))
+    assert read_zone(build("with")) == ["XX1HWY"]
+
+
+PROX_HERE = [
+    "Zone Name,Lat,Long,Distance,Unit,Band(2m;1.25m;70cm)",
+    "Here,47.6,-122.3,25,miles,2m",
+]
+
+
+@pytest.fixture
+def api_requests(monkeypatch, tmp_path, no_rb_env):
+    """Answer API requests with one repeater per state; returns the requests made."""
+    calls = []
+
+    def fake_get(url, headers, allow_redirects, timeout):
+        calls.append((url, headers))
+        return FakeResponse(200, {"results": [rpt("K7{}".format(url[-2:]), 47.6, -122.3)]})
+
+    monkeypatch.setattr(repeaterbook, "REPEATERBOOK_API_DELAY", 0)
+    monkeypatch.setattr(repeaterbook.requests, "get", fake_get)
+    monkeypatch.setattr(
+        repeaterbook, "appdir", SimpleNamespace(user_cache_dir=str(tmp_path / "cache"))
+    )
+    monkeypatch.setenv(repeaterbook.REPEATERBOOK_TOKEN_ENV, "rbuapp_own")
+    return calls
+
+
+def test_no_requests_until_approved(monkeypatch, tmp_path, api_requests, caplog):
+    assert repeaterbook.REPEATERBOOK_API_APPROVED is False
+    # the repeaterbook package's variable means nothing to dzcb
+    monkeypatch.setenv("REPEATERBOOK", "rbuapp_pkg")
+    out = tmp_path / "out"
+    out.mkdir()
+    assert repeaterbook.zones_to_k7abd(PROX_HERE, out, states=["WA"]) == 0
+    assert "disabled until RepeaterBook approves dzcb" in caplog.text
+    assert "rbuapp" not in caplog.text
+
+    # a token doesn't get in the way of website exports
+    write_export(tmp_path / "a.csv", export_row("W7AAA", "146.94", 47.6, -122.3))
+    assert repeaterbook.zones_to_k7abd(PROX_HERE, out, states=["WA"], exports=tmp_path) == 1
+    assert read_zone(out / "Analog__Here.csv") == ["W7AAA"]
+    assert api_requests == []
+
+
+def test_api_results_reused_for_24_hours(tmp_path, api_requests, approved, caplog):
+    out = tmp_path / "out"
+    out.mkdir()
+
+    def build():
+        assert repeaterbook.zones_to_k7abd(PROX_HERE, out, states=["Washington", "OR"]) == 1
+        assert read_zone(out / "Analog__Here.csv") == ["K753", "K741"]
+
+    build()
+    assert [url for url, _ in api_requests] == [
+        "https://www.repeaterbook.com/api/export.php?state_id=53",
+        "https://www.repeaterbook.com/api/export.php?state_id=41",
+    ]
+    assert "for your own use only" in caplog.text
+    cached = sorted((tmp_path / "cache").iterdir())
+    assert len(cached) == 2
+    if os.name == "posix":
+        assert all(path.stat().st_mode & 0o077 == 0 for path in cached)
+
+    def age(path, hours):
+        then = time.time() - hours * 3600
+        os.utime(path, (then, then))
+
+    for path in cached:
+        age(path, 23.9)
+    build()
+    assert len(api_requests) == 2
+    age(cached[0], 24.1)
+    build()
+    assert len(api_requests) == 3
+
+
+def test_expired_results_are_deleted(tmp_path):
+    old, new, other = (tmp_path / n for n in ("repeaters_a.json", "repeaters_b.json", "x.json"))
+    for path in (old, new, other):
+        path.write_text("{}")
+    os.utime(old, (0, 0))
+    os.utime(other, (0, 0))
+    repeaterbook.remove_expired(tmp_path, 3600)
+    assert sorted(tmp_path.iterdir()) == [new, other]
+
+
+def test_route_zones_log_attribution(tmp_path, no_rb_env, caplog):
+    write_export(tmp_path / "i5.csv", export_row("W7AAA", "146.94", 47.6, -122.3))
+    routes = ["Zone Name,Export,Band(2m;1.25m;70cm)", "I-5,i5.csv,"]
+    with caplog.at_level(logging.INFO):
+        assert repeaterbook.route_zones_to_k7abd(routes, tmp_path, tmp_path) == 1
+    assert "Data provided by repeaterbook.com" in caplog.text
+
+
+@pytest.mark.parametrize("field", ("FM Analog", "Analog Capable"))
+def test_digital_only_repeaters_left_out_by_default(field):
+    def calls(**criteria):
+        zone = {
+            "Lat": "47.6",
+            "Long": "-122.3",
+            "Distance": "25",
+            "Unit": "miles",
+            "Band(2m;1.25m;70cm)": "2m",
+            **criteria,
+        }
+        return [r["Callsign"] for r in repeaterbook.filter_repeaters(repeaters, zone)]
+
+    unlisted = rpt("UNLISTED", 47.6, -122.3)
+    del unlisted["FM Analog"]
+    repeaters = [
+        rpt("FM", 47.6, -122.3, field=field),
+        rpt("DMR", 47.6, -122.3, analog="No", field=field),
+        rpt("BLANK", 47.6, -122.3, analog="", field=field),
+        unlisted,
+    ]
+    # without a yes or no, a repeater stays
+    assert calls() == ["FM", "BLANK", "UNLISTED"]
+    assert calls(Analog="") == ["FM", "BLANK", "UNLISTED"]
+    # a zone's own criterion replaces the default
+    assert calls(Analog="Yes") == ["FM"]
+    assert calls(Analog="No") == ["DMR"]
+    assert calls(**{field: "No"}) == ["DMR"]
+
+
+def test_gps_roaming_points():
+    prox = [
+        "Zone Name,Lat,Long,Distance,Unit,Band(2m;1.25m;70cm),Exclusive,Roam",
+        "Seattle,47.61,-122.33,25,miles,2m,Yes,Yes",
+        "NoRoam,46.0,-119.0,25,miles,2m,Yes,",
+    ]
+    points = repeaterbook.gps_roaming_points(prox)
+    assert len(points) == 1
+    name, lat, lon, radius_m = points[0]
+    assert (name, lat, lon) == ("Seattle", 47.61, -122.33)
+    assert radius_m == pytest.approx(40233.6, rel=1e-3)
 
 
 def _zone(radius_miles, roam="Yes"):

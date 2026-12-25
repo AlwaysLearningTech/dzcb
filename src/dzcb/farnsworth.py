@@ -5,6 +5,7 @@ import time
 import attr
 
 from dzcb.model import (
+    AdmitCriteria,
     AnalogChannel,
     Contact,
     DigitalChannel,
@@ -133,13 +134,18 @@ AnalogChannel_name_maps = dict(
 )
 
 
+def _scanlist_name(c, codeplug):
+    name = c.scanlist_name(codeplug)
+    return dzcb.munge.zone_name(name, NAME_MAX) if name else None
+
+
 def AnalogChannel_to_dict(c, codeplug):
     d = DefaultChannel.copy()
     d.update(
         {
             "ChannelMode": "Analog",
             "Bandwidth": c.bandwidth.value,
-            "ScanList": dzcb.munge.zone_name(c.scanlist_name(codeplug), NAME_MAX),
+            "ScanList": _scanlist_name(c, codeplug),
         }
     )
     d.update(
@@ -173,6 +179,12 @@ DigitalChannel_name_maps = dict(
     color_code="ColorCode",
 )
 
+AdmitCriteria_map = {
+    AdmitCriteria.ALWAYS: "Always",
+    AdmitCriteria.CHANNEL_FREE: "Channel free",
+    AdmitCriteria.SAME_COLOR: "Color code",
+}
+
 
 def DigitalChannel_to_dict(c, codeplug, contacts_by_id):
     d = DefaultChannel.copy()
@@ -180,13 +192,25 @@ def DigitalChannel_to_dict(c, codeplug, contacts_by_id):
     if c.talkgroup:
         # get the dedupe'd contact's name for the given ID
         talkgroup_name = str(contacts_by_id.get(c.talkgroup.dmrid, c.talkgroup).name)
+
+    admit_criteria = AdmitCriteria_map.get(c.admit_criteria)
+    if admit_criteria is None:
+        admit_criteria = AdmitCriteria_map[AdmitCriteria.SAME_COLOR]
+        logger.warning(
+            "editcp does not support TX Permit %r (channel %r). Using %r.",
+            str(c.admit_criteria),
+            c.short_name,
+            admit_criteria,
+        )
+
     d.update(
         {
+            "AdmitCriteria": admit_criteria,
             "ChannelMode": "Digital",
             "RepeaterSlot": str(c.talkgroup.timeslot) if c.talkgroup else 1,
             "ContactName": talkgroup_name,
-            "GroupList": str(c.grouplist_name(codeplug)) if c.grouplist else None,
-            "ScanList": dzcb.munge.zone_name(c.scanlist_name(codeplug), NAME_MAX),
+            "GroupList": c.grouplist_name(codeplug),
+            "ScanList": _scanlist_name(c, codeplug),
         }
     )
     d.update(
@@ -227,6 +251,7 @@ def Zone_to_dict(z):
 
 
 def Codeplug_to_json(cp, based_on=None):
+    cp = cp.with_channel_types(AnalogChannel, DigitalChannel)
     cp_dict = {}
     if based_on is not None:
         if hasattr(based_on, "read"):

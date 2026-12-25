@@ -1,6 +1,6 @@
 # dzcb (AlwaysLearningTech fork)
 
-DMR Zone Channel Builder. This fork's working branch is `kd7dgf/0.3.11`; upstream is `mycodeplug/dzcb` (dormant since Jan 2024). Changes meant for upstream go in small, single-topic branches off `upstream/main`.
+DMR Zone Channel Builder. This fork's working branch is `kd7dgf/0.4.1`: upstream 0.4.1 (`mycodeplug/dzcb`, active again) plus the features not upstream yet: GPS roaming, digital contacts, Anytone FM/airband/zone defaults/channel overrides, quoted CSVs, and JSON codeplugs. When upstream takes one, prefer its reviewed version in the next merge. Changes meant for upstream go in small, single-topic branches off `upstream/main`.
 
 ## Commands
 
@@ -11,14 +11,16 @@ DMR Zone Channel Builder. This fork's working branch is `kd7dgf/0.3.11`; upstrea
 ## Map
 
 - `k7abd.py` reads K7ABD CSVs into `model.Codeplug`; `model.py` holds filtering, ordering and talkgroup expansion.
-- `repeaterbook.py`: authenticated export API (`DZCB_REPEATERBOOK_TOKEN`, `DZCB_REPEATERBOOK_UA`), `state_id` FIPS queries, proximity/exclusive zones, GPS roaming points.
+- `repeaterbook.py`: website Custom CSV exports, proximity/exclusive/route zones, leads, GPS roaming points. The API is off in code (`REPEATERBOOK_API_APPROVED`) until RepeaterBook approves dzcb; never turn it on here.
 - `anytone.py`: per-model CPS CSV field tables (`SUPPORTED_RADIOS`), GPSRoaming.CSV.
+- `anytone_json.py`: CPS JSON codeplugs from the CSVs plus a radio's settings; `settings`, `build` and `check` commands.
+- `contacts.py`: RadioID contact lists with FCC names.
 - `brandmeister.py`: talkgroup ID → name lookup for Anytone talkgroup metadata.
 - `recipe.py`: `CodeplugRecipe`, the public entry point used by codeplug repos.
 
 ## Rules
 
 - New or changed CPS formats: copy column names and default values from a real CPS export (see `.claude/rules/cps-formats.md`) and add the exact header string to `tests/test_anytone.py`.
-- Never embed a RepeaterBook token or contact email; both come from the environment. Don't lengthen the RepeaterBook cache beyond the build session.
-- Keep legacy formats (`578_1_11`, `868_1_39`, `878_1_21`) byte-identical to upstream; the integration test enforces it.
+- Never embed a RepeaterBook token; it comes from the environment.
+- Legacy formats (`578_1_11`, `868_1_39`, `878_1_21`) match upstream except that every field is quoted, as CPS quotes them; the integration test enforces it.
 - Network lookups must degrade gracefully: log a warning and continue, never fail the build.
