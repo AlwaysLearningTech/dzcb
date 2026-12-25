@@ -82,7 +82,7 @@ IMPORT_CSV_FOLDER = "csv"
 # The call sign in CPS's factory APRS settings
 FACTORY_APRS_CALL = "BG6LKK"
 
-# What differs between the models, keyed by machine.json "type". import_csvs are the CSVs to import after the JSON, because the CPS JSON import gets those tables wrong (zone members left over from the radio's old zones, GPS roaming radii and minutes, alert tone frequencies) or the JSON has no place for them.
+# What differs between the models, keyed by machine.json "type". import_csvs are the CSVs to import after the JSON, with their table numbers in the CPS's own .LST exports, because the CPS JSON import gets those tables wrong (zone members left over from the radio's old zones, GPS roaming radii and minutes, alert tone frequencies) or the JSON has no place for them.
 MODELS = {
     "D890UV": dict(
         talkgroups_csv="DMRTalkGroups.CSV",
@@ -105,7 +105,7 @@ MODELS = {
         csv_models=("890_1_05", "890_1_03"),
         json_folder="890_1_06",
         # FM.CSV: the JSON has no FM station names
-        import_csvs=("DMRZone.CSV", "GPSRoaming.CSV", "AlertTone.CSV", "FM.CSV"),
+        import_csvs={"DMRZone.CSV": 2, "FM.CSV": 7, "GPSRoaming.CSV": 20, "AlertTone.CSV": 22},
     ),
     "D578UV": dict(
         talkgroups_csv="ContactTalkGroups.CSV",
@@ -121,7 +121,7 @@ MODELS = {
         csv_models=("578_1_22",),
         json_folder="578_1_22",
         # its CPS has no AlertTone.CSV
-        import_csvs=("Zone.CSV", "GPSRoaming.CSV", "DigitalContactList.CSV"),
+        import_csvs={"Zone.CSV": 2, "DigitalContactList.CSV": 15, "GPSRoaming.CSV": 21},
     ),
     # 878 CPS 4.01 (beta; 4.00 has no JSON)
     "D878UV": dict(
@@ -139,7 +139,7 @@ MODELS = {
         scan_holds=False,
         csv_models=("878_4_00",),
         json_folder="878_4_01",
-        import_csvs=("Zone.CSV", "GPSRoaming.CSV", "AlertTone.CSV"),
+        import_csvs={"Zone.CSV": 2, "GPSRoaming.CSV": 20, "AlertTone.CSV": 22},
     ),
 }
 DEFAULT_MODEL = "D890UV"
@@ -762,12 +762,12 @@ def write_alert_tones(path, json_dir):
 
 def write_import_csvs(csv_dir, json_dir, model):
     """
-    Put the CSVs to import after a JSON codeplug (the model's import_csvs) in its csv folder: AlertTone.CSV from the JSON, the others copied from the CSV codeplug when it has them. Files from an earlier build are removed.
+    Put the CSVs to import after a JSON codeplug (the model's import_csvs) in its csv folder: AlertTone.CSV from the JSON, the others copied from the CSV codeplug when it has them. A .LST index named like the JSON folder lists them, so CPS imports them together: the number of files, then each one's table number and name. The table numbers are those of a full CPS export; whether CPS goes by number or by name isn't known, so they aren't renumbered. Files from an earlier build are removed.
     """
     csv_dir, json_dir = Path(csv_dir), Path(json_dir)
     folder = json_dir / IMPORT_CSV_FOLDER
     folder.mkdir(parents=True, exist_ok=True)
-    for stale in folder.glob("*.CSV"):
+    for stale in [*folder.glob("*.CSV"), *folder.glob("*.LST")]:
         stale.unlink()
     written = []
     for name in model["import_csvs"]:
@@ -779,6 +779,9 @@ def write_import_csvs(csv_dir, json_dir, model):
         else:
             continue
         written.append(name)
+    if written:
+        lines = [str(len(written))] + ['{},"{}"'.format(model["import_csvs"][name], name) for name in written]
+        (folder / (model["json_folder"] + ".LST")).write_bytes("".join(line + NEWLINE for line in lines).encode(ENCODING))
     return written
 
 

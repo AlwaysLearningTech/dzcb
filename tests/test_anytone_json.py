@@ -581,7 +581,9 @@ def test_import_csvs(csv_dir, base_dir, tmp_path):
     (tmp_path / "json" / "csv").mkdir(parents=True)
     (tmp_path / "json" / "csv" / "Channel.CSV").write_text("from an earlier build")
     out = anytone_json.csv_to_anytone_json(csv_dir, base_dir, tmp_path / "json") / "csv"
-    assert sorted(p.name for p in out.iterdir()) == ["AlertTone.CSV", "DMRZone.CSV", "GPSRoaming.CSV"]
+    assert sorted(p.name for p in out.iterdir()) == ["890_1_06.LST", "AlertTone.CSV", "DMRZone.CSV", "GPSRoaming.CSV"]
+    # only the files that are there, under their table numbers in a full CPS export
+    assert (out / "890_1_06.LST").read_bytes() == b'3\r\n2,"DMRZone.CSV"\r\n20,"GPSRoaming.CSV"\r\n22,"AlertTone.CSV"\r\n'
     tone = '"700","150",' + '"0","0",' * 4
     assert (out / "AlertTone.CSV").read_bytes() == (ALERT_TONE_HEADER + "\r\n" + tone * 5 + "\r\n").encode()
     assert (out / "DMRZone.CSV").read_bytes() == (csv_dir / "DMRZone.CSV").read_bytes()
