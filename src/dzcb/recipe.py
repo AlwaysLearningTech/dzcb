@@ -15,6 +15,7 @@ from dzcb import __version__
 import dzcb.anytone
 import dzcb.anytone_json
 import dzcb.brandmeister
+import dzcb.chirp
 import dzcb.contacts
 import dzcb.data
 import dzcb.farnsworth
@@ -324,6 +325,7 @@ class CodeplugRecipe:
         Otherwise a sequence of Path to farnsworth template conf files is expected.
     :param output_gb3gf: if True, target OpenGD77 via GB3BF CSV import tool
         No other models are supported at this time.
+    :param output_chirp: sequence of dzcb.chirp.Radio; writes a CHIRP CSV for each.
     :param output_uvpro: CSV file of BTECH UV-Pro channel groups (columns Slot, Group, Zone, Channels, Scan; see dzcb.uvpro.groups_from_csv). Writes a CSV per group for the BTECH UV Programmer app or HTCommander, with the zones of anytone_am_airband as AM groups.
     :param uvpro_rename: function of a channel, giving the name to shorten to the UV-Pro's 10 characters.
     :param uvpro_last_channel: frequency in MHz of the channel in slot 30 of every UV-Pro group (APRS).
@@ -388,6 +390,7 @@ class CodeplugRecipe:
         converter=bool_or_sequence_of_maybe_path,
     )
 
+    output_chirp = attr.ib(factory=tuple, converter=tuple)
     output_uvpro = attr.ib(default=None, validator=optional_str_or_Path, converter=maybe_path)
     uvpro_rename = attr.ib(default=None, validator=attr.validators.optional(attr.validators.is_callable()))
     uvpro_last_channel = attr.ib(default=None, converter=attr.converters.optional(float))
@@ -857,6 +860,14 @@ class CodeplugRecipe:
             )
             logger.info("Wrote RadioFoundry YAML to '%s'", outfile)
 
+    def chirp(self):
+        if not self.output_chirp:
+            return
+        outdir = append_dir_and_create(self.output_dir, "chirp")
+        for stale in outdir.glob("*.csv"):
+            stale.unlink()
+        dzcb.chirp.Codeplug_to_chirp_csv(self._codeplug, outdir, self.output_chirp)
+
     def uvpro(self):
         if not self.output_uvpro:
             return
@@ -880,6 +891,7 @@ class CodeplugRecipe:
         self.gb3gf()
         self.radiofoundry()
         self.uvpro()
+        self.chirp()
 
     def deinitialize(self):
         dzcb.log.deinit_logging()

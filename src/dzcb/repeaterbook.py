@@ -15,6 +15,7 @@ import geopy.distance
 import requests
 
 from . import appdir, AmateurBands
+import dzcb.chirp
 from dzcb import k7abd
 
 logger = logging.getLogger(__name__)
@@ -364,11 +365,14 @@ def iter_cached_repeaters(states=None, max_age=REPEATERBOOK_CACHE_MAX_AGE):
 def export_files(path):
     """
     Return the export CSV files at path: the file itself, or a folder's *.csv.
-    A missing path or a folder without CSV files gives an empty list.
+    A missing path or a folder without CSV files gives an empty list. GMRS
+    exports in the folder (CHIRP format, the only one for GMRS) are for
+    dzcb.chirp, and are passed over here.
     """
     path = Path(path).expanduser()
     if path.is_dir():
-        return sorted(p for p in path.iterdir() if p.suffix.lower() == ".csv")
+        found = sorted(p for p in path.iterdir() if p.suffix.lower() == ".csv")
+        return [p for p in found if not dzcb.chirp.is_gmrs_export(p)]
     if path.is_file():
         return [path]
     return []

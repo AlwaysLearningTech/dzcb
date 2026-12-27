@@ -1,6 +1,6 @@
 # dzcb (AlwaysLearningTech fork)
 
-DMR Zone Channel Builder. This fork's working branch is `kd7dgf/0.4.1`: upstream 0.4.1 (`mycodeplug/dzcb`, active again) plus the features not upstream yet: GPS roaming, digital contacts, Anytone FM/airband/zone defaults/channel overrides, quoted CSVs, and JSON codeplugs. When upstream takes one, prefer its reviewed version in the next merge. Changes meant for upstream go in small, single-topic branches off `upstream/main`.
+DMR Zone Channel Builder. This fork's working branch is `kd7dgf/0.4.1`: upstream 0.4.1 (`mycodeplug/dzcb`, active again) plus the features not upstream yet: GPS roaming, digital contacts, Anytone FM/airband/zone defaults/channel overrides, quoted CSVs, and JSON codeplugs. When upstream takes one, prefer its reviewed version in the next merge. Changes meant for upstream go in small, single-topic branches off `upstream/main`. Open an upstream pull request only for a completed feature: working, tested (on the radio or in its CPS where the output is for one), documented, and with nothing left to confirm. Until then it stays on the fork.
 
 ## Commands
 
@@ -14,6 +14,7 @@ DMR Zone Channel Builder. This fork's working branch is `kd7dgf/0.4.1`: upstream
 - `repeaterbook.py`: website Custom CSV exports, proximity/exclusive/route zones, leads, GPS roaming points. The API is off in code (`REPEATERBOOK_API_APPROVED`) until RepeaterBook approves dzcb; never turn it on here.
 - `anytone.py`: per-model CPS CSV field tables (`SUPPORTED_RADIOS`), GPSRoaming.CSV.
 - `anytone_json.py`: CPS JSON codeplugs from the CSVs plus a radio's settings; `settings`, `build` and `check` commands.
+- `chirp.py`: CHIRP CSVs per radio from a layout CSV (`output_chirp` recipe option), and the reader for RepeaterBook's GMRS export.
 - `uvpro.py`: BTECH UV-Pro channel group CSVs (`output_uvpro` recipe option): 30 rows a file, six groups, analog only.
 - `contacts.py`: RadioID contact lists with FCC names.
 - `brandmeister.py`: talkgroup ID → name lookup for Anytone talkgroup metadata.

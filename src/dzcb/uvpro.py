@@ -104,15 +104,16 @@ def hertz(mhz):
     return str(round(mhz * 1000000))
 
 
-def short_names(names):
-    """Names cut to NAME_MAX, without commas, and with a number at the end of any that would repeat."""
+def short_names(names, name_max=NAME_MAX, upper=False):
+    """Names cut to name_max, without commas, and with a number at the end of any that would repeat."""
     out, used = [], set()
     for name in names:
         name = name.encode("ascii", "ignore").decode().replace(",", "").strip()
-        short, n = name[:NAME_MAX].strip(), 1
+        name = name.upper() if upper else name
+        short, n = name[:name_max].strip(), 1
         while short in used:
             n += 1
-            short = name[: NAME_MAX - len(str(n))].strip() + str(n)
+            short = name[: name_max - len(str(n))].strip() + str(n)
         used.add(short)
         out.append(short)
     return out
