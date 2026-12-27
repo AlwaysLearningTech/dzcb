@@ -14,6 +14,7 @@ DMR Zone Channel Builder. This fork's working branch is `kd7dgf/0.4.1`: upstream
 - `repeaterbook.py`: website Custom CSV exports, proximity/exclusive/route zones, leads, GPS roaming points. The API is off in code (`REPEATERBOOK_API_APPROVED`) until RepeaterBook approves dzcb; never turn it on here.
 - `anytone.py`: per-model CPS CSV field tables (`SUPPORTED_RADIOS`), GPSRoaming.CSV.
 - `anytone_json.py`: CPS JSON codeplugs from the CSVs plus a radio's settings; `settings`, `build` and `check` commands.
+- `uvpro.py`: BTECH UV-Pro channel group CSVs (`output_uvpro` recipe option): 30 rows a file, six groups, analog only.
 - `contacts.py`: RadioID contact lists with FCC names.
 - `brandmeister.py`: talkgroup ID → name lookup for Anytone talkgroup metadata.
 - `recipe.py`: `CodeplugRecipe`, the public entry point used by codeplug repos.
