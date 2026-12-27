@@ -132,7 +132,7 @@ def channel_row(ch, name, scan=True, busy_lockout=False):
         "0",
         "0",
         "0",
-        str(int(ch.rx_only)),
+        str(int(ch.rx_only or not _tunes(ch.transmit_frequency))),
         str(int(busy_lockout)),
         "0",
         "0",
@@ -176,8 +176,12 @@ def write_swap_group(swap_dir, name, rows, last=None):
     return written
 
 
+def _tunes(mhz):
+    return any(low <= mhz <= high for low, high in RANGES)
+
+
 def _usable(ch):
-    return isinstance(ch, AnalogChannel) and any(low <= ch.frequency <= high for low, high in RANGES)
+    return isinstance(ch, AnalogChannel) and _tunes(ch.frequency)
 
 
 def Codeplug_to_uvpro_csv(cp, output_dir, groups, rename=None, last_channel=None, am_airband=()):

@@ -407,3 +407,19 @@ def test_excluded_scanlist_outputs(tmp_path):
 
     editcp = json.loads(dzcb.farnsworth.Codeplug_to_json(cp))
     assert [ch["ScanList"] for ch in editcp["Channels"]] == ["None", "Z2"]
+
+
+def test_limit_transmit(caplog):
+    """Channels sending outside the ranges become receive only in every zone and scanlist; the others are untouched."""
+    ham = dzcb.model.AnalogChannel(name="Ham", frequency=146.52)
+    gmrs = dzcb.model.AnalogChannel(name="Gmrs", frequency=462.55, offset=5.0)
+    listen = dzcb.model.AnalogChannel(name="Listen", frequency=155.0, rx_only=True)
+    channels = (ham, gmrs, listen)
+    cp = dzcb.model.Codeplug(
+        channels=channels,
+        scanlists=[dzcb.model.ScanList(name="S", channels=channels)],
+        zones=[dzcb.model.Zone(name="Z", channels_a=channels, channels_b=channels)],
+    ).limit_transmit([(144, 148), (420, 450)])
+    for group in (cp.channels, cp.scanlists[0].channels, cp.zones[0].channels_a, cp.zones[0].channels_b):
+        assert [(ch.name, ch.rx_only) for ch in group] == [("Ham", False), ("Gmrs", True), ("Listen", True)]
+    assert "Gmrs (467.55)" in caplog.text and "Listen" not in caplog.text

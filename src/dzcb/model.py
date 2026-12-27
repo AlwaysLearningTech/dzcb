@@ -978,6 +978,39 @@ class Codeplug:
             zones=Zone.prune_missing_channels(self.zones, channels, removed),
         )
 
+    def limit_transmit(self, ranges):
+        """
+        Return a codeplug whose channels are receive only wherever they would
+        transmit outside `ranges`, a sequence of (low, high) in MHz (inclusive).
+        """
+        limited = {
+            (ch._uid, ch): attr.evolve(ch, rx_only=True)
+            for ch in self.channels
+            if not ch.rx_only
+            and not any(float(low) <= ch.transmit_frequency <= float(high) for low, high in ranges)
+        }
+        if not limited:
+            return self
+        logger.warning(
+            "Transmit turned off on %s channels, outside %s: %s",
+            len(limited),
+            ", ".join("{}-{}".format(low, high) for low, high in ranges),
+            ", ".join("{} ({})".format(ch.name, ch.transmit_frequency) for _, ch in limited),
+        )
+
+        def swap(channels):
+            return tuple(limited.get((ch._uid, ch), ch) for ch in channels)
+
+        return attr.evolve(
+            self,
+            channels=swap(self.channels),
+            scanlists=[attr.evolve(sl, channels=swap(sl.channels)) for sl in self.scanlists],
+            zones=[
+                attr.evolve(zn, channels_a=swap(zn.channels_a), channels_b=swap(zn.channels_b))
+                for zn in self.zones
+            ],
+        )
+
     def replace_scanlists(self, scanlist_dicts):
         """
         Return a new codeplug with additional scanlists.

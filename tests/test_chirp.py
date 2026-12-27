@@ -63,12 +63,19 @@ def test_layout_and_columns(tmp_path):
     assert (rows[4]["Mode"], rows[4]["Duplex"], rows[44]["Skip"]) == ("AM", "off", "")
 
 
-def test_memory_conflicts(tmp_path):
+def test_memory_conflicts(tmp_path, caplog):
     cp = k7abd.Codeplug_from_zone_dicts({"A": [AnalogChannel(name="A1", frequency=146.5), AnalogChannel(name="A2", frequency=146.6)]})
-    with pytest.raises(ValueError, match="both want memory 5"):
-        chirp.plan(cp, radio(tmp_path, "5,A,A1,\n5,A,A2,\n"))
-    with pytest.raises(ValueError, match="the radio has 1-128"):
-        chirp.plan(cp, radio(tmp_path, "128,A,,\n"))
+    assert [n for n, _, _ in chirp.plan(cp, radio(tmp_path, "5,A,A1,\n5,A,A2,\n"))] == [5]
+    assert "A2 left out: A1 has memory 5" in caplog.text
+    assert [n for n, _, _ in chirp.plan(cp, radio(tmp_path, "128,A,,\n"))] == [128]
+    assert "A2 left out: no memory 129" in caplog.text
+
+
+def test_transmit_outside_the_radio_is_off(tmp_path):
+    """Heard on 70 cm, sent on 1.25 m, which this radio lacks: kept, but receive only."""
+    cp = k7abd.Codeplug_from_zone_dicts({"A": [AnalogChannel(name="A1", frequency=440.5, offset=-216.5)]})
+    (path,) = chirp.Codeplug_to_chirp_csv(cp, tmp_path, [radio(tmp_path, "1,A,,\n")])
+    assert read(path)[1]["Duplex"] == "off"
 
 
 def test_repeaterbook_gmrs(tmp_path):

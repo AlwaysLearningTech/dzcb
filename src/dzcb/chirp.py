@@ -37,7 +37,7 @@ class Radio:
     :param name_max: characters in a name
     :param upper: the radio has only capital letters
     :param rename: function of a channel, giving the name to shorten
-    :param may_transmit: function of a channel; without it a channel transmits unless it's receive only
+    :param may_transmit: function of a channel; without it a channel transmits unless it's receive only. A transmit frequency outside ranges is never allowed.
     """
 
     name = attr.ib()
@@ -48,6 +48,9 @@ class Radio:
     upper = attr.ib(default=False)
     rename = attr.ib(default=lambda ch: ch.name)
     may_transmit = attr.ib(default=lambda ch: not ch.rx_only)
+
+    def tunes(self, mhz):
+        return any(low <= mhz <= high for low, high in self.ranges)
 
 
 def read_layout(path):
@@ -115,7 +118,7 @@ def channel_row(location, ch, name, transmit, skip):
 
 
 def plan(cp, radio):
-    """[(location, channel, skip)] for a radio, or ValueError when two channels want one memory."""
+    """[(location, channel, skip)] for a radio. A channel whose memory is taken, or that the radio doesn't have, is left out with a warning."""
     first, last = radio.locations
     placed, following = {}, first
     for start, zone_re, channels_re, skip in read_layout(radio.layout):
@@ -125,16 +128,17 @@ def plan(cp, radio):
                 continue
             for ch in zone.unique_channels:
                 match = re.match(channels_re, ch.name)
-                if not (match and isinstance(ch, AnalogChannel) and any(low <= ch.frequency <= high for low, high in radio.ranges)):
+                if not (match and isinstance(ch, AnalogChannel) and radio.tunes(ch.frequency)):
                     continue
                 numbered = "n" in match.groupdict()
                 here = start + int(match["n"]) if numbered else location
-                if here in placed:
-                    raise ValueError("{}: {} and {} both want memory {}".format(radio.name, placed[here][0].name, ch.name, here))
                 if not first <= here <= last:
-                    raise ValueError("{}: {} wants memory {}; the radio has {}-{}".format(radio.name, ch.name, here, first, last))
-                placed[here] = (ch, skip)
-                location = following = here + 1
+                    logger.warning("%s: %s left out: no memory %s, the radio has %s-%s", radio.name, ch.name, here, first, last)
+                elif here in placed:
+                    logger.warning("%s: %s left out: %s has memory %s", radio.name, ch.name, placed[here][0].name, here)
+                else:
+                    placed[here] = (ch, skip)
+                    location = following = here + 1
     return [(location, *placed[location]) for location in sorted(placed)]
 
 
@@ -150,7 +154,7 @@ def Codeplug_to_chirp_csv(cp, output_dir, radios):
             writer = csv.writer(f, lineterminator="\r\n")
             writer.writerow(FIELDS)
             for (location, ch, skip), name in zip(rows, names):
-                writer.writerow(channel_row(location, ch, name, radio.may_transmit(ch), skip))
+                writer.writerow(channel_row(location, ch, name, radio.may_transmit(ch) and radio.tunes(ch.transmit_frequency), skip))
         logger.info("Wrote %s memories to '%s'", len(rows), path)
         written.append(path)
     return written

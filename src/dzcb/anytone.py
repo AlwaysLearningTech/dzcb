@@ -1276,7 +1276,7 @@ def Codeplug_to_anytone_csv(
         radio_dir.mkdir(parents=True, exist_ok=True)
         model = SUPPORTED_RADIOS[model_id]
         # filter down to supported frequency ranges
-        mcp = cp.filter(ranges=model["frequency_range"])
+        mcp = cp.filter(ranges=model["frequency_range"]).limit_transmit(model["frequency_range"])
         tg_fields = model["talkgroup"]
         with (radio_dir / model["talkgroup_filename"]).open("w", newline="") as f:
             csvw = csv.DictWriter(f, tg_fields, quoting=csv.QUOTE_ALL)
