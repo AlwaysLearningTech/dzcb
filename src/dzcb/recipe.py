@@ -326,7 +326,7 @@ class CodeplugRecipe:
     :param output_gb3gf: if True, target OpenGD77 via GB3BF CSV import tool
         No other models are supported at this time.
     :param output_chirp: sequence of dzcb.chirp.Radio; writes a CHIRP CSV for each.
-    :param output_uvpro: CSV file of BTECH UV-Pro channel groups (columns Slot, Group, Zone, Channels, Scan; see dzcb.uvpro.groups_from_csv). Writes a CSV per group for the BTECH UV Programmer app or HTCommander, with the zones of anytone_am_airband as AM groups.
+    :param output_uvpro: CSV file of BTECH UV-Pro channel groups (columns Slot, Group, Zone, Channels, Scan, End; see dzcb.uvpro.groups_from_csv). Writes a CSV per group for the BTECH UV Programmer app or HTCommander, with the zones of anytone_am_airband as AM groups.
     :param uvpro_rename: function of a channel, giving the name to shorten to the UV-Pro's 10 characters.
     :param uvpro_last_channel: frequency in MHz of the channel in slot 30 of every UV-Pro group (APRS).
     :param output_radiofoundry: if True, write a YAML codeplug for the RadioFoundry Codeplug Editor.

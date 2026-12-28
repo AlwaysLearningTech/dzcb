@@ -1,7 +1,7 @@
 """
 BTECH UV-Pro channel groups, as the CSV files the BTECH UV Programmer app imports (HTCommander reads the same columns).
 
-The radio is analog, with six groups of 30 channels. The app imports one file into one group, so each group is a file of 30 rows; a blank row leaves the slot empty.
+The radio is analog, with six groups of 30 channels. The app imports one file into one group, so each group is a file of 30 rows. The import tools skip blank rows and close the gap, so unused slots before a fixed last channel are filled with receive-only "Empty" channels.
 """
 import csv
 import logging
@@ -40,7 +40,8 @@ FIELDS = (
     "rx_modulation(0=FM/1=AM)",
     "tx_modulation(0=FM/1=AM)",
 )
-BLANK = ("",) * len(FIELDS)
+# holds an unused slot: a row needs a real frequency to be imported; receive only, out of scans
+FILLER = ("Empty", "146520000", "146520000", "0", "0", "L", "25000", "0", "0", "0", "0", "1", "0", "0", "0", "0")
 POWER = {Power.LOW: "L", Power.MED: "M", Power.HIGH: "H", Power.TURBO: "H"}
 
 
@@ -53,17 +54,19 @@ class Group:
     :param parts: sequence of (zone, channels) regular expressions; the group is the matching channels of each part in turn, in zone order. channels may be empty for the whole zone.
     :param slot: 1-6, the group on the radio; None for a file to swap in when it's wanted
     :param scan: False leaves the group's channels out of scans
+    :param end: frequency in MHz of a channel to move to the end of each of the group's files, just before the last channel (slot 29)
     """
 
     name = attr.ib()
     parts = attr.ib(converter=tuple)
     slot = attr.ib(default=None)
     scan = attr.ib(default=True)
+    end = attr.ib(default=None, converter=attr.converters.optional(float))
 
 
 def groups_from_csv(path):
     """
-    Groups from a CSV with the columns Slot, Group, Zone, Channels, Scan.
+    Groups from a CSV with the columns Slot, Group, Zone, Channels, Scan, End.
 
     Rows with the same Group are joined. Without a Group, every zone that matches is a group of its own name.
     """
@@ -77,13 +80,14 @@ def groups_from_csv(path):
             name = (row.get("Group") or "").strip()
             part = (row["Zone"].strip(), (row.get("Channels") or "").strip())
             scan = (row.get("Scan") or "Yes").strip().lower() != "no"
+            end = (row.get("End") or "").strip() or None
             if not name and slot is not None:
                 raise ValueError("{}: slot {} needs a Group name".format(path, slot))
             key = name or part
             if key in groups:
                 groups[key] = attr.evolve(groups[key], parts=groups[key].parts + (part,))
             else:
-                groups[key] = Group(name=name, parts=(part,), slot=slot, scan=scan)
+                groups[key] = Group(name=name, parts=(part,), slot=slot, scan=scan, end=end)
     slots = [g.slot for g in groups.values() if g.slot is not None]
     if len(slots) != len(set(slots)):
         raise ValueError("{}: two groups have the same slot".format(path))
@@ -91,9 +95,9 @@ def groups_from_csv(path):
 
 
 def tone(value):
-    """CTCSS in hundredths of Hz (88.5 -> 8850), DCS as the app shows it (D023 -> 023N), blank for none."""
+    """CTCSS in hundredths of Hz (88.5 -> 8850), DCS as the app shows it (D023 -> 023N), 0 for none."""
     if not value:
-        return ""
+        return "0"
     if value.startswith("D"):
         code, polarity = re.fullmatch(r"D(\d{3})([NI]?)", value).groups()
         return code + (polarity or "N")
@@ -142,20 +146,19 @@ def channel_row(ch, name, scan=True, busy_lockout=False):
 
 def airband_row(mhz, name, scan=True):
     hz = hertz(mhz)
-    return (name, hz, hz, "", "", "L", "25000", str(int(scan)), "0", "0", "0", "1", "0", "0", "1", "1")
+    return (name, hz, hz, "0", "0", "L", "25000", str(int(scan)), "0", "0", "0", "1", "0", "0", "1", "1")
 
 
-def write_group(path, rows, last=None):
-    """30 rows: the channels, blanks, and `last` in the last slot."""
-    room = GROUP_SIZE - (1 if last else 0)
+def write_group(path, rows, end=()):
+    """The channels, then `end` in the last slots, with fillers between so they land there."""
+    room = GROUP_SIZE - len(end)
     if len(rows) > room:
         logger.warning(
             "%s: %s of %s channels fit; left out: %s", path.stem, room, len(rows), ", ".join(r[0] for r in rows[room:])
         )
     rows = list(rows[:room])
-    rows += [BLANK] * (room - len(rows))
-    if last:
-        rows.append(last)
+    if end:
+        rows += [FILLER] * (room - len(rows)) + list(end)
     path.parent.mkdir(parents=True, exist_ok=True)
     # the byte order mark and line ends are those of the app's own files
     with path.open("w", newline="", encoding="utf-8-sig") as f:
@@ -164,14 +167,14 @@ def write_group(path, rows, last=None):
         writer.writerows(rows)
 
 
-def write_swap_group(swap_dir, name, rows, last=None):
+def write_swap_group(swap_dir, name, rows, end=()):
     """A file to swap in, or as many as the channels need: name.csv, name-2.csv, ..."""
-    room = GROUP_SIZE - (1 if last else 0)
+    room = GROUP_SIZE - len(end)
     stem = re.sub(r"[^\w.-]+", "-", name)
     written = []
     for n, start in enumerate(range(0, len(rows), room), 1):
         path = swap_dir / "{}{}.csv".format(stem, "-{}".format(n) if n > 1 else "")
-        write_group(path, rows[start : start + room], last)
+        write_group(path, rows[start : start + room], end)
         written.append(path)
     return written
 
@@ -196,12 +199,12 @@ def Codeplug_to_uvpro_csv(cp, output_dir, groups, rename=None, last_channel=None
     """
     rename = rename or (lambda ch: ch.name)
     output_dir = Path(output_dir)
-    last = None
+    last = ()
     if last_channel is not None:
         found = [ch for ch in cp.channels if _usable(ch) and ch.frequency == last_channel]
         if not found:
             raise ValueError("No {} MHz channel for the last slot".format(last_channel))
-        last = channel_row(found[0], short_names([rename(found[0])])[0], scan=False, busy_lockout=True)
+        last = (channel_row(found[0], short_names([rename(found[0])])[0], scan=False, busy_lockout=True),)
 
     plan = []
     for group in groups:
@@ -223,16 +226,20 @@ def Codeplug_to_uvpro_csv(cp, output_dir, groups, rename=None, last_channel=None
                 for ch in zone.unique_channels:
                     if _usable(ch) and re.match(channels_re, ch.name) and ch.frequency != last_channel and ch not in channels:
                         channels.append(ch)
+        at_end = [ch for ch in channels if ch.frequency == group.end][:1]
+        channels = [ch for ch in channels if ch not in at_end]
         if not channels:
             logger.info("%s: no channels for this radio; no file written", name)
             continue
-        rows = [channel_row(ch, short, scan=group.scan) for ch, short in zip(channels, short_names(map(rename, channels)))]
+        names = short_names(map(rename, channels + at_end))
+        rows = [channel_row(ch, short, scan=group.scan) for ch, short in zip(channels + at_end, names)]
+        rows, end = rows[: len(channels)], (*rows[len(channels) :], *last)
         if group.slot:
             path = output_dir / "{}-{}.csv".format(group.slot, re.sub(r"[^\w.-]+", "-", name))
-            write_group(path, rows, last)
+            write_group(path, rows, end)
             written.append(path)
         else:
-            written += write_swap_group(output_dir / "swap", name, rows, last)
+            written += write_swap_group(output_dir / "swap", name, rows, end)
 
     zones = {}
     for row in am_airband or ():

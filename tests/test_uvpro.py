@@ -41,10 +41,12 @@ def test_channel_columns(tmp_path):
     low, dcs, fire = rows[:3]
     assert (low["tx_freq"], low["rx_freq"]) == ("144830000", "145430000")
     assert low[uvpro.FIELDS[3]] == low[uvpro.FIELDS[4]] == "8850"
-    assert (dcs[uvpro.FIELDS[3]], dcs[uvpro.FIELDS[4]], dcs["tx_power(H/M/L)"]) == ("172N", "", "M")
+    assert (dcs[uvpro.FIELDS[3]], dcs[uvpro.FIELDS[4]], dcs["tx_power(H/M/L)"]) == ("172N", "0", "M")
     assert (fire["rx_freq"], fire["bandwidth(12500/25000)"], fire["tx_dis(0=OFF/1=ON)"]) == ("155752500", "12500", "1")
     # 220 MHz and DMR don't fit this radio
-    assert [r["title"] for r in rows[3:29]] == [""] * 26
+    # unused slots hold a receive-only channel: importers skip blank rows, which would move APRS up
+    assert {tuple(r.values()) for r in rows[3:29]} == {uvpro.FILLER}
+    assert (rows[3]["tx_dis(0=OFF/1=ON)"], rows[3]["scan(0=OFF/1=ON)"]) == ("1", "0")
     # APRS only in slot 30: out of scans, busy channel lockout
     assert (rows[29]["title"], rows[29]["scan(0=OFF/1=ON)"], rows[29]["bclo(0=OFF/1=ON)"]) == ("D02-APRS", "0", "1")
 
@@ -73,6 +75,22 @@ def test_groups(tmp_path, caplog):
     assert [len([r for r in read(f) if r["title"]]) for f in files[2:4]] == [30, 5]
     uvpro.Codeplug_to_uvpro_csv(cp, tmp_path / "out", [uvpro.Group("ALL", [("A", "")], slot=1)])
     assert "30 of 35 channels fit; left out: A30-site" in caplog.text
+
+
+def test_end_channel(tmp_path):
+    """End moves a channel to slot 29 of every file of the zone, wherever the zone has it; zones without it are unaffected."""
+    call = AnalogChannel(name="2m-Call", frequency=146.52)
+    many = [AnalogChannel(name="A{:02}".format(n), frequency=440 + n / 40) for n in range(30)]
+    layout = tmp_path / "groups.csv"
+    layout.write_text("Slot,Group,Zone,Channels,Scan,End\n,,.*,,,146.52\n")
+    cp = codeplug({"Long": [call, *many, APRS], "None": many[:2]})
+    first, second, other = uvpro.Codeplug_to_uvpro_csv(cp, tmp_path / "out", uvpro.groups_from_csv(layout), last_channel=144.39)
+    for path, title in ((first, "A00"), (second, "A28")):
+        rows = read(path)
+        assert len(rows) == 30
+        assert (rows[0]["title"], rows[28]["title"], rows[29]["title"]) == (title, "2m-Call", "D02-APRS")
+        assert rows[28]["tx_dis(0=OFF/1=ON)"] == "0"
+    assert [r["title"] for r in read(other)] == ["A00", "A01"] + ["Empty"] * 27 + ["D02-APRS"]
 
 
 @pytest.mark.parametrize("rows", ["7,X,A,,", "1,,A,,", "1,X,A,,\n1,Y,A,,"])
